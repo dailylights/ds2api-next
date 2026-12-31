@@ -33,9 +33,15 @@ func main() {
 	if port == "" {
 		port = "5001"
 	}
+	// 绑定地址：默认 0.0.0.0；DS2API_HOST=127.0.0.1 可仅监听本机
+	// （嵌入式宿主场景如 DSH 插件通过宿主 WebServer 反代时使用）。
+	host := strings.TrimSpace(os.Getenv("DS2API_HOST"))
+	if host == "" {
+		host = "0.0.0.0"
+	}
 
 	srv := &http.Server{
-		Addr:              "0.0.0.0:" + port,
+		Addr:              host + ":" + port,
 		Handler:           app.Router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
