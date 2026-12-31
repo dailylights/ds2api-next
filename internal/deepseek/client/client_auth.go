@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"ds2api/internal/auth"
 	"ds2api/internal/config"
 )
+
+// loginURL 可注入变量：单测指向本地测试服务器（生产为 DeepSeekLoginURL）。
+var loginURL = dsprotocol.DeepSeekLoginURL
 
 func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) {
 	clients := c.requestClientsForAccount(acc)
@@ -33,7 +37,7 @@ func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) 
 	}
 	loginHeaders := cloneStringMap(dsprotocol.BaseHeaders)
 	loginHeaders["X-Device-Id"] = deviceID
-	resp, err := c.postJSON(ctx, clients.regular, clients.fallback, dsprotocol.DeepSeekLoginURL, loginHeaders, payload)
+	resp, err := c.postJSON(ctx, clients.regular, clients.fallback, loginURL, loginHeaders, payload)
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +55,32 @@ func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) 
 	if strings.TrimSpace(token) == "" {
 		return "", errors.New("missing login token")
 	}
+	// 禁言早检：登录响应即带 chat.is_muted / mute_until（借鉴 ds-free-api），
+	// 禁言账号不进入调度，免去后续请求反复失败
+	if chat, ok := user["chat"].(map[string]any); ok && isMutedFlag(chat["is_muted"]) {
+		until := time.Now().Add(24 * time.Hour)
+		if v, ok := chat["mute_until"].(float64); ok && v > 0 {
+			until = time.Unix(int64(v), 0)
+		}
+		return "", &dsprotocol.MutedError{Until: until}
+	}
 	return token, nil
+}
+
+// isMutedFlag 兼容 int(0/1) 与 bool 两种形态。
+func isMutedFlag(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case int:
+		return x != 0
+	case string:
+		return strings.EqualFold(strings.TrimSpace(x), "true") || strings.TrimSpace(x) == "1"
+	default:
+		return false
+	}
 }
 
 func (c *Client) CreateSession(ctx context.Context, a *auth.RequestAuth, maxAttempts int) (string, error) {

@@ -2,8 +2,10 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,5 +120,28 @@ func TestApplyDeviceIdentityAndHifTokens(t *testing.T) {
 	c.applyHifTokens(context.Background(), plainReq)
 	if plainReq.Header.Get("X-Device-Id") != "" || plainReq.Header.Get("X-Hif-Leim") != "" {
 		t.Fatalf("unauthenticated context must not carry device/hif headers")
+	}
+}
+
+func TestLoginMuteEarlyCheck(t *testing.T) {
+	origURL := loginURL
+	defer func() { loginURL = origURL }()
+	c := NewClient(nil, nil)
+	muteUntil := time.Now().Add(72 * time.Hour).Unix()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"data":{"biz_code":0,"biz_data":{"user":{"token":"tok","chat":{"is_muted":1,"mute_until":` +
+			strconv.FormatInt(muteUntil, 10) + `}}}}}`))
+	}))
+	defer srv.Close()
+	loginURL = srv.URL
+	defer func() { loginURL = origURL }()
+	c.testClientsOverride = &requestClients{regular: srv.Client(), fallback: srv.Client()}
+	_, err := c.Login(context.Background(), config.Account{Email: "a@b.com", Password: "p"})
+	var muteErr *dsprotocol.MutedError
+	if !errors.As(err, &muteErr) {
+		t.Fatalf("expected MutedError, got %v", err)
+	}
+	if muteErr.Until.Unix() != muteUntil {
+		t.Fatalf("unexpected mute until: %v", muteErr.Until)
 	}
 }

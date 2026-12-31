@@ -2,6 +2,7 @@ package account
 
 import (
 	"testing"
+	"time"
 
 	"ds2api/internal/config"
 )
@@ -59,5 +60,29 @@ func TestPoolCooldownSkipsAndRecovers(t *testing.T) {
 	}
 	if !seen["acc1@example.com"] {
 		t.Fatalf("expected recovered account to be schedulable again, got %v", seen)
+	}
+}
+
+// 禁言早检：MarkFailureUntil 按绝对时间冷却，禁言账号不参与调度。
+func TestMarkFailureUntilCooldown(t *testing.T) {
+	t.Setenv("DS2API_CONFIG_JSON", `{"keys":["k1"],"accounts":[{"email":"acc@example.com","token":"t"}]}`)
+	pool := NewPool(config.LoadStore())
+	muteUntil := time.Now().Add(2 * time.Hour)
+	pool.MarkFailureUntil("acc@example.com", "muted", muteUntil)
+
+	if _, ok := pool.Acquire("", nil); ok {
+		t.Fatalf("muted account must not be scheduled")
+	}
+	hs := pool.HealthSnapshot()["acc@example.com"]
+	if hs == nil || !hs["cooling"].(bool) {
+		t.Fatalf("expected cooling state, got %v", hs)
+	}
+	rem, _ := hs["cooldown_remaining_seconds"].(int)
+	if rem < 3600 || rem > 7200 {
+		t.Fatalf("cooldown should track mute_until, got %ds", rem)
+	}
+	pool.MarkSuccess("acc@example.com")
+	if _, ok := pool.Acquire("", nil); !ok {
+		t.Fatalf("account should be schedulable after recovery")
 	}
 }

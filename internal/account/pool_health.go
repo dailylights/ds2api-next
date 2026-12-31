@@ -82,6 +82,48 @@ func (p *Pool) MarkFailure(accountID string, reason string) {
 	})
 }
 
+// MarkFailureUntil 记录一次失败并指定绝对冷却截止时间（如禁言 mute_until），
+// 封顶 7 天。到期自动恢复参与调度。
+func (p *Pool) MarkFailureUntil(accountID string, reason string, until time.Time) {
+	if accountID == "" {
+		return
+	}
+	now := time.Now()
+	maxUntil := now.Add(7 * 24 * time.Hour)
+	if until.After(maxUntil) {
+		until = maxUntil
+	}
+	if until.Before(now) {
+		return
+	}
+
+	p.mu.Lock()
+	h, ok := p.health[accountID]
+	if !ok {
+		h = &accountHealth{}
+		p.health[accountID] = h
+	}
+	h.errorCount++
+	h.lastError = reason
+	h.lastFailedAt = now
+	h.cooldownUntil = until
+	remaining := until.Sub(now)
+	p.mu.Unlock()
+
+	config.Logger.Warn("[account_health] failure with absolute cooldown",
+		"account", accountID,
+		"error_count", h.errorCount,
+		"cooldown_until", until.Format(time.RFC3339),
+		"reason", reason,
+	)
+
+	time.AfterFunc(remaining, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.notifyWaiterLocked()
+	})
+}
+
 // MarkSuccess 记录一次成功：失败计数归零、冷却解除。
 func (p *Pool) MarkSuccess(accountID string) {
 	if accountID == "" {

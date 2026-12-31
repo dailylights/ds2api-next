@@ -31,6 +31,8 @@ type Client struct {
 	cookies        *accountCookieStore
 	hifEnabled     bool
 	hif            *hifRegistry
+	// testClientsOverride 仅测试注入使用
+	testClientsOverride *requestClients
 }
 
 func NewClient(store *config.Store, resolver *auth.Resolver) *Client {

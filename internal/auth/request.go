@@ -12,6 +12,7 @@ import (
 
 	"ds2api/internal/account"
 	"ds2api/internal/config"
+	dsprotocol "ds2api/internal/deepseek/protocol"
 )
 
 type ctxKey string
@@ -159,7 +160,13 @@ func (r *Resolver) loginAndPersist(ctx context.Context, a *RequestAuth) error {
 	token, err := r.Login(ctx, a.Account)
 	if err != nil {
 		if r.Pool != nil {
-			r.Pool.MarkFailure(a.AccountID, "login failed: "+err.Error())
+			var muteErr *dsprotocol.MutedError
+			if errors.As(err, &muteErr) {
+				// 禁言早检：按 mute_until 直接冷却，到期自动恢复
+				r.Pool.MarkFailureUntil(a.AccountID, "login detected mute: "+err.Error(), muteErr.Until)
+			} else {
+				r.Pool.MarkFailure(a.AccountID, "login failed: "+err.Error())
+			}
 		}
 		return err
 	}
