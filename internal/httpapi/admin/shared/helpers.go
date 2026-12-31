@@ -168,6 +168,7 @@ func toAccount(m map[string]any) config.Account {
 		Mobile:   mobile,
 		Password: fieldString(m, "password"),
 		ProxyID:  fieldString(m, "proxy_id"),
+		Cookies:  fieldString(m, "cookies"),
 		Disabled: FieldBool(m, "disabled"),
 	}
 }

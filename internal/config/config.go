@@ -34,6 +34,9 @@ type Account struct {
 	Password string `json:"password,omitempty"`
 	Token    string `json:"token,omitempty"`
 	ProxyID  string `json:"proxy_id,omitempty"`
+	// Cookies 为浏览器提取的原始 Cookie 串（如 cf_clearance / awswaf 等 WAF 放行凭证），
+	// 上游请求会自动携带并在响应 Set-Cookie 时合并更新（动态部分仅保存在内存中）。
+	Cookies string `json:"cookies,omitempty"`
 	// Disabled 为 true 时该账号不参与请求调度（账号池跳过），仅保留配置。
 	Disabled bool `json:"disabled,omitempty"`
 }

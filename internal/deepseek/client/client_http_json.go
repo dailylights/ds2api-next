@@ -35,6 +35,7 @@ func (c *Client) postJSONWithStatus(ctx context.Context, doer trans.Doer, fallba
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	c.applyAccountCookies(ctx, req)
 	resp, err := doer.Do(req)
 	if err != nil {
 		config.Logger.Warn("[deepseek] fingerprint request failed, fallback to std transport", "url", url, "error", err)
@@ -45,12 +46,14 @@ func (c *Client) postJSONWithStatus(ctx context.Context, doer trans.Doer, fallba
 		for k, v := range headers {
 			req2.Header.Set(k, v)
 		}
+		c.applyAccountCookies(ctx, req2)
 		resp, err = fallback.Do(req2)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	c.captureAccountSetCookies(ctx, resp)
 	payloadBytes, err := readResponseBody(resp)
 	if err != nil {
 		return nil, resp.StatusCode, err
@@ -73,6 +76,7 @@ func (c *Client) getJSONWithStatus(ctx context.Context, doer trans.Doer, url str
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	c.applyAccountCookies(ctx, req)
 	resp, err := doer.Do(req)
 	if err != nil {
 		config.Logger.Warn("[deepseek] fingerprint GET request failed, fallback to std transport", "url", url, "error", err)
@@ -83,12 +87,14 @@ func (c *Client) getJSONWithStatus(ctx context.Context, doer trans.Doer, url str
 		for k, v := range headers {
 			req2.Header.Set(k, v)
 		}
+		c.applyAccountCookies(ctx, req2)
 		resp, err = clients.fallback.Do(req2)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	c.captureAccountSetCookies(ctx, resp)
 	payloadBytes, err := readResponseBody(resp)
 	if err != nil {
 		return nil, resp.StatusCode, err

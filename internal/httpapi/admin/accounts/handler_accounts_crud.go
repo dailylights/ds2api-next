@@ -66,6 +66,7 @@ func (h *Handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 			"mobile":        acc.Mobile,
 			"proxy_id":      acc.ProxyID,
 			"disabled":      acc.Disabled,
+			"has_cookies":   strings.TrimSpace(acc.Cookies) != "",
 			"has_password":  acc.Password != "",
 			"has_token":     token != "",
 			"token_preview": maskSecretPreview(token),
@@ -122,6 +123,7 @@ func (h *Handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name, nameOK := fieldStringOptional(req, "name")
 	remark, remarkOK := fieldStringOptional(req, "remark")
+	cookies, cookiesOK := fieldStringOptional(req, "cookies")
 	disabled, disabledOK := fieldBoolOptional(req, "disabled")
 
 	err := h.Store.Update(func(c *config.Config) error {
@@ -134,6 +136,13 @@ func (h *Handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 			}
 			if remarkOK {
 				c.Accounts[i].Remark = remark
+			}
+			if cookiesOK && cookies != "" {
+				// 空串表示不修改（列表不回传 Cookie 明文）；显式输入 "-" 表示清空
+				if cookies == "-" {
+					cookies = ""
+				}
+				c.Accounts[i].Cookies = cookies
 			}
 			if disabledOK {
 				c.Accounts[i].Disabled = disabled

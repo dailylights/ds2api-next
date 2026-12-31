@@ -28,6 +28,7 @@ type Client struct {
 
 	proxyClientsMu sync.RWMutex
 	proxyClients   map[string]requestClients
+	cookies        *accountCookieStore
 }
 
 func NewClient(store *config.Store, resolver *auth.Resolver) *Client {
@@ -41,6 +42,7 @@ func NewClient(store *config.Store, resolver *auth.Resolver) *Client {
 		fallbackS:    &http.Client{Timeout: 0},
 		maxRetries:   3,
 		proxyClients: map[string]requestClients{},
+		cookies:      newAccountCookieStore(),
 	}
 }
 
