@@ -31,7 +31,10 @@ type RequestAuth struct {
 	TargetAccount  string
 	Account        config.Account
 	TriedAccounts  map[string]bool
-	resolver       *Resolver
+	// failed 表示本次请求中该账号已发生上游失败（已记入健康退避），
+	// Release 时不再记为成功。
+	failed   bool
+	resolver *Resolver
 }
 
 type LoginFunc func(ctx context.Context, acc config.Account) (string, error)
@@ -108,6 +111,9 @@ func (r *Resolver) acquireManagedRequestAuth(ctx context.Context, callerID, targ
 
 		if err := r.ensureManagedToken(ctx, a); err != nil {
 			lastEnsureErr = err
+			if r.Pool != nil {
+				r.Pool.MarkFailure(a.AccountID, "ensure token failed: "+err.Error())
+			}
 			tried[a.AccountID] = true
 			r.Pool.Release(a.AccountID)
 			if target != "" {
@@ -152,6 +158,9 @@ func FromContext(ctx context.Context) (*RequestAuth, bool) {
 func (r *Resolver) loginAndPersist(ctx context.Context, a *RequestAuth) error {
 	token, err := r.Login(ctx, a.Account)
 	if err != nil {
+		if r.Pool != nil {
+			r.Pool.MarkFailure(a.AccountID, "login failed: "+err.Error())
+		}
 		return err
 	}
 	a.Account.Token = token
@@ -194,6 +203,11 @@ func (r *Resolver) SwitchAccount(ctx context.Context, a *RequestAuth) bool {
 		a.TriedAccounts = map[string]bool{}
 	}
 	if a.AccountID != "" {
+		// 当前账号触发上游失败，记入健康退避
+		a.failed = true
+		if r.Pool != nil {
+			r.Pool.MarkFailure(a.AccountID, "upstream failure, switching account")
+		}
 		a.TriedAccounts[a.AccountID] = true
 		r.Pool.Release(a.AccountID)
 	}
@@ -206,6 +220,9 @@ func (r *Resolver) SwitchAccount(ctx context.Context, a *RequestAuth) bool {
 		a.AccountID = acc.Identifier()
 		if err := r.ensureManagedToken(ctx, a); err != nil {
 			a.TriedAccounts[a.AccountID] = true
+			if r.Pool != nil {
+				r.Pool.MarkFailure(a.AccountID, "ensure token failed: "+err.Error())
+			}
 			r.Pool.Release(a.AccountID)
 			continue
 		}
@@ -223,6 +240,10 @@ func (a *RequestAuth) SwitchAccount(ctx context.Context) bool {
 func (r *Resolver) Release(a *RequestAuth) {
 	if a == nil || !a.UseConfigToken || a.AccountID == "" {
 		return
+	}
+	// 未发生失败的完整请求视为成功，重置该账号的连续失败计数
+	if !a.failed && r.Pool != nil {
+		r.Pool.MarkSuccess(a.AccountID)
 	}
 	r.Pool.Release(a.AccountID)
 }

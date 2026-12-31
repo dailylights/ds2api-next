@@ -52,7 +52,7 @@ func (p *Pool) acquireLocked(target string, exclude map[string]bool) (config.Acc
 			return config.Account{}, false
 		}
 		acc, ok := p.store.FindAccount(target)
-		if !ok || acc.Disabled {
+		if !ok || acc.Disabled || p.inCooldownLocked(target) {
 			return config.Account{}, false
 		}
 		p.inUse[target]++
@@ -66,7 +66,7 @@ func (p *Pool) acquireLocked(target string, exclude map[string]bool) (config.Acc
 func (p *Pool) tryAcquire(exclude map[string]bool) (config.Account, bool) {
 	for i := 0; i < len(p.queue); i++ {
 		id := p.queue[i]
-		if exclude[id] || !p.canAcquireIDLocked(id) {
+		if exclude[id] || !p.canAcquireIDLocked(id) || p.inCooldownLocked(id) {
 			continue
 		}
 		acc, ok := p.store.FindAccount(id)

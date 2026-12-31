@@ -17,6 +17,7 @@ type Pool struct {
 	recommendedConcurrency int
 	maxQueueSize           int
 	globalMaxInflight      int
+	health                 map[string]*accountHealth
 }
 
 func NewPool(store *config.Store) *Pool {
@@ -27,6 +28,7 @@ func NewPool(store *config.Store) *Pool {
 	p := &Pool{
 		store:                 store,
 		inUse:                 map[string]int{},
+		health:                map[string]*accountHealth{},
 		maxInflightPerAccount: maxPer,
 	}
 	p.Reset()
@@ -132,5 +134,6 @@ func (p *Pool) Status() map[string]any {
 		"recommended_concurrency":  p.recommendedConcurrency,
 		"waiting":                  len(p.waiters),
 		"max_queue_size":           p.maxQueueSize,
+		"health":                   p.healthSnapshotLocked(),
 	}
 }
