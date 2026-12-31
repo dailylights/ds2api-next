@@ -45,6 +45,10 @@ func (p *Pool) Reset() {
 	})
 	ids := make([]string, 0, len(accounts))
 	for _, a := range accounts {
+		if a.Disabled {
+			// 禁用账号不进入调度队列
+			continue
+		}
 		id := a.Identifier()
 		if id != "" {
 			ids = append(ids, id)

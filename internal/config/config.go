@@ -34,6 +34,8 @@ type Account struct {
 	Password string `json:"password,omitempty"`
 	Token    string `json:"token,omitempty"`
 	ProxyID  string `json:"proxy_id,omitempty"`
+	// Disabled 为 true 时该账号不参与请求调度（账号池跳过），仅保留配置。
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 type APIKey struct {

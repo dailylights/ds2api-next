@@ -57,6 +57,8 @@ export default function AccountManagerContainer({ config, onRefresh, onMessage, 
         sessionCounts,
         deletingSessions,
         updatingProxy,
+        togglingDisabled,
+        setAccountDisabled,
         addKey,
         deleteKey,
         addAccount,
@@ -123,6 +125,8 @@ export default function AccountManagerContainer({ config, onRefresh, onMessage, 
                 sessionCounts={sessionCounts}
                 deletingSessions={deletingSessions}
                 updatingProxy={updatingProxy}
+                togglingDisabled={togglingDisabled}
+                onToggleAccountDisabled={setAccountDisabled}
                 totalAccounts={totalAccounts}
                 page={page}
                 pageSize={pageSize}

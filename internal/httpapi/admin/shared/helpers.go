@@ -168,6 +168,7 @@ func toAccount(m map[string]any) config.Account {
 		Mobile:   mobile,
 		Password: fieldString(m, "password"),
 		ProxyID:  fieldString(m, "proxy_id"),
+		Disabled: FieldBool(m, "disabled"),
 	}
 }
 
@@ -295,6 +296,44 @@ func fieldStringOptional(m map[string]any, key string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(fmt.Sprintf("%v", v)), true
+}
+
+// FieldBool 以宽松方式读取布尔字段：仅在键存在且值可解释为布尔时生效。
+func FieldBool(m map[string]any, key string) bool {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return false
+	}
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		return s == "true" || s == "1" || s == "yes" || s == "on"
+	case float64:
+		return t != 0
+	default:
+		return false
+	}
+}
+
+// FieldBoolOptional 读取布尔字段并返回该键是否出现。
+func FieldBoolOptional(m map[string]any, key string) (bool, bool) {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return false, false
+	}
+	switch t := v.(type) {
+	case bool:
+		return t, true
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		return s == "true" || s == "1" || s == "yes" || s == "on", true
+	case float64:
+		return t != 0, true
+	default:
+		return false, false
+	}
 }
 
 func statusOr(v int, d int) int {

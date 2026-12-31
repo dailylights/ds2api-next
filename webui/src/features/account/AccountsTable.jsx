@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, Check, Copy, Pencil, Play, Plus, Trash2, FolderX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Check, Copy, Pencil, Play, Plus, Trash2, FolderX, Power } from 'lucide-react'
 import clsx from 'clsx'
 
 export default function AccountsTable({
@@ -12,6 +12,8 @@ export default function AccountsTable({
     sessionCounts,
     deletingSessions,
     updatingProxy,
+    togglingDisabled,
+    onToggleAccountDisabled,
     totalAccounts,
     page,
     pageSize,
@@ -134,6 +136,11 @@ export default function AccountsTable({
                                             <div className="text-xs text-muted-foreground truncate mt-0.5">{acc.remark}</div>
                                         )}
                                         <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+                                            {acc.disabled && (
+                                                <span className="font-mono bg-red-500/10 text-red-500 px-1.5 py-0.5 rounded text-[10px]">
+                                                    {t('accountManager.accountDisabledBadge')}
+                                                </span>
+                                            )}
                                             <span>{acc.test_status === 'failed' ? t('accountManager.testStatusFailed') : isActive ? t('accountManager.sessionActive') : runtimeUnknown ? t('accountManager.runtimeStatusUnknown') : t('accountManager.reauthRequired')}</span>
                                             {acc.token_preview && (
                                                 <span className="font-mono bg-muted px-1.5 py-0.5 rounded text-[10px]">
@@ -181,6 +188,21 @@ export default function AccountsTable({
                                             </option>
                                         ))}
                                     </select>
+                                    <button
+                                        onClick={() => onToggleAccountDisabled(id, !acc.disabled)}
+                                        disabled={togglingDisabled?.[id]}
+                                        className={clsx(
+                                            "p-1 lg:p-1.5 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
+                                            acc.disabled
+                                                ? "text-red-500 hover:text-red-400 hover:bg-red-500/10"
+                                                : "text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
+                                        )}
+                                        title={acc.disabled ? t('accountManager.enableAccountTitle') : t('accountManager.disableAccountTitle')}
+                                    >
+                                        {togglingDisabled?.[id]
+                                            ? <span className="animate-spin">⟳</span>
+                                            : <Power className={clsx("w-3.5 h-3.5 lg:w-4 lg:h-4", acc.disabled && "text-red-500")} />}
+                                    </button>
                                     <button
                                         onClick={() => onEditAccount(acc)}
                                         disabled={!id}

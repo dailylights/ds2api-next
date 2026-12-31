@@ -17,6 +17,7 @@ export function useAccountActions({ apiFetch, t, onMessage, onRefresh, config, f
     const [sessionCounts, setSessionCounts] = useState({})
     const [deletingSessions, setDeletingSessions] = useState({})
     const [updatingProxy, setUpdatingProxy] = useState({})
+    const [togglingDisabled, setTogglingDisabled] = useState({})
 
     const openAddKey = () => {
         setEditingKey(null)
@@ -183,6 +184,35 @@ export function useAccountActions({ apiFetch, t, onMessage, onRefresh, config, f
             onMessage('error', t('messages.networkError'))
         } finally {
             setLoading(false)
+        }
+    }
+
+    // 启用/禁用账号：禁用后账号池不再调度该账号（对应上游 Issue #502/#515）
+    const setAccountDisabled = async (identifier, disabled) => {
+        const accountID = String(identifier || '').trim()
+        if (!accountID) {
+            onMessage('error', t('accountManager.invalidIdentifier'))
+            return
+        }
+        setTogglingDisabled(prev => ({ ...prev, [accountID]: true }))
+        try {
+            const res = await apiFetch(`/admin/accounts/${encodeURIComponent(accountID)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ disabled: Boolean(disabled) }),
+            })
+            const data = await res.json()
+            if (!res.ok) {
+                onMessage('error', data.detail || t('messages.requestFailed'))
+                return
+            }
+            onMessage('success', disabled ? t('accountManager.accountDisabledSuccess') : t('accountManager.accountEnabledSuccess'))
+            fetchAccounts()
+            onRefresh()
+        } catch (_err) {
+            onMessage('error', t('messages.networkError'))
+        } finally {
+            setTogglingDisabled(prev => ({ ...prev, [accountID]: false }))
         }
     }
 
@@ -373,6 +403,8 @@ export function useAccountActions({ apiFetch, t, onMessage, onRefresh, config, f
         sessionCounts,
         deletingSessions,
         updatingProxy,
+        togglingDisabled,
+        setAccountDisabled,
         addKey,
         deleteKey,
         addAccount,
