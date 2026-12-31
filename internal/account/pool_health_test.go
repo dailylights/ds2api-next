@@ -86,3 +86,30 @@ func TestMarkFailureUntilCooldown(t *testing.T) {
 		t.Fatalf("account should be schedulable after recovery")
 	}
 }
+
+// 单账号小时配额：窗口内超限跳过，窗口滑出自动恢复。
+func TestPoolHourlyQuota(t *testing.T) {
+	t.Setenv("DS2API_ACCOUNT_HOURLY_QUOTA", "2")
+	t.Setenv("DS2API_CONFIG_JSON", `{"keys":["k1"],"accounts":[{"email":"only@example.com","token":"t"}]}`)
+	pool := NewPool(config.LoadStore())
+
+	// 前两次调度成功并消耗配额
+	for i := 0; i < 2; i++ {
+		acc, ok := pool.Acquire("", nil)
+		if !ok {
+			t.Fatalf("acquire %d should succeed within quota", i+1)
+		}
+		pool.Release(acc.Identifier())
+	}
+	// 配额耗尽 → 拒绝
+	if _, ok := pool.Acquire("", nil); ok {
+		t.Fatalf("acquire beyond quota should be rejected")
+	}
+	qs := pool.Status()["quota"].(map[string]any)
+	if len(qs["quota_exhausted"].([]string)) != 1 {
+		t.Fatalf("expected exhausted account in quota status, got %v", qs)
+	}
+	if qs["per_account"].(map[string]int)["only@example.com"] != 2 {
+		t.Fatalf("unexpected per-account count: %v", qs["per_account"])
+	}
+}

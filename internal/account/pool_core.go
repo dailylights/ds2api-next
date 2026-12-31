@@ -3,6 +3,7 @@ package account
 import (
 	"sort"
 	"sync"
+	"time"
 
 	"ds2api/internal/config"
 )
@@ -19,6 +20,8 @@ type Pool struct {
 	globalMaxInflight      int
 	health                 map[string]*accountHealth
 	usage                  map[string]int64
+	hourlyQuota            int
+	quota                  map[string][]time.Time
 }
 
 func NewPool(store *config.Store) *Pool {
@@ -31,6 +34,8 @@ func NewPool(store *config.Store) *Pool {
 		inUse:                 map[string]int{},
 		health:                map[string]*accountHealth{},
 		usage:                 map[string]int64{},
+		hourlyQuota:           hourlyQuotaFromEnv(),
+		quota:                 map[string][]time.Time{},
 		maxInflightPerAccount: maxPer,
 	}
 	p.Reset()
@@ -138,5 +143,6 @@ func (p *Pool) Status() map[string]any {
 		"max_queue_size":           p.maxQueueSize,
 		"health":                   p.healthSnapshotLocked(),
 		"usage":                    p.usageSnapshotLocked(),
+		"quota":                    p.quotaSnapshotLocked(),
 	}
 }
