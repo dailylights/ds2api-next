@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: MITNC-1.0
+ * Copyright (c) 2026 dailylights — original ds2api-next contribution (MIT + NO CLAUDE).
+ * Upstream-derived project code in this repository remains AGPL-3.0 (see LICENSE).
+ */
+
 import { useState, useEffect } from 'react'
 import { Activity, AlertTriangle, Timer, BarChart3 } from 'lucide-react'
 

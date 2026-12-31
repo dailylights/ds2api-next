@@ -70,6 +70,7 @@
 - [文档索引](#文档索引)
 - [测试](#测试)
 - [Release 自动构建（GitHub Actions）](#release-自动构建github-actions)
+- [许可协议（Licensing）](#许可协议licensing)
 - [免责声明](#免责声明)
 
 ## 架构概览（摘要）
@@ -517,6 +518,15 @@ npm run build --prefix webui
 - **构建产物**：多平台二进制包（`linux/amd64`、`linux/arm64`、`linux/armv7`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`、`windows/arm64`）、Linux Docker 镜像导出包 + `sha256sums.txt`
 - **容器镜像发布**：仅推送到 GHCR（`ghcr.io/cjackhwang/ds2api`）
 - **每个二进制压缩包包含**：`ds2api` 可执行文件、`static/admin`、`config.example.json`、`.env.example`、`README.MD`、`README.en.md`、`LICENSE`
+
+## 许可协议（Licensing）
+
+本项目采用**双层许可**：
+
+- **上游衍生代码（整体项目）**：[AGPL-3.0](LICENSE)。上游 `CJackHwang/ds2api` 以 AGPL-3.0 发布，依据协议条款，包含上游代码的衍生作品整体须继续以 AGPL-3.0 授权，本项目严格遵守。
+- **原创贡献代码**：`ds2api-next` 中由维护者**从零编写**的新增模块（共 21 个文件，包括 HIF 风控令牌、设备指纹派生、账号池健康退避/配额、Cookie 双凭证、滑动窗口限流、用量统计、幂等重试、会话复用等，均带 `SPDX-License-Identifier: MITNC-1.0` 文件头）采用 [**MITNC-1.0（MIT + NO CLAUDE License）**](LICENSE-MITNC) 授权——在标准 MIT 的基础上**将 Anthropic, PBC 及其关联方（含 Claude、Claude Code、ClaudeBot 等）排除在授权范围之外**，禁止其将相关代码用于模型训练、微调、评估等用途，且该排除条款随衍生作品传导。
+
+> 说明：MITNC-1.0 属于 source-available 许可证（OSI 定义之外）；本仓库在 GitHub 上的自动协议识别仍显示 AGPL-3.0，这是符合事实的——整体项目以 AGPL-3.0 分发。若你只想复用上述原创模块，请遵循对应文件头的 MITNC-1.0 条款。
 
 ## 免责声明
 
