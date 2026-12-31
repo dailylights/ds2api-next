@@ -22,7 +22,20 @@ func (h *Handler) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if apiKeys, ok := toAPIKeys(req["api_keys"]); ok {
 			c.APIKeys = apiKeys
 		} else if keys, ok := toStringSlice(req["keys"]); ok {
-			c.Keys = keys
+			// 明文 key 统一转为哈希存储
+			hashed := make([]string, 0, len(keys))
+			for _, k := range keys {
+				k = strings.TrimSpace(k)
+				if k == "" {
+					continue
+				}
+				if config.IsHashedAPIKey(k) {
+					hashed = append(hashed, k)
+				} else {
+					hashed = append(hashed, config.HashAPIKey(k))
+				}
+			}
+			c.Keys = hashed
 		}
 		if accountsRaw, ok := req["accounts"].([]any); ok {
 			existing := map[string]config.Account{}
@@ -88,11 +101,16 @@ func (h *Handler) addKey(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.Store.Update(func(c *config.Config) error {
 		for _, item := range c.APIKeys {
-			if item.Key == key {
+			if config.APIKeyMatches(item, key) {
 				return fmt.Errorf("key 已存在")
 			}
 		}
-		c.APIKeys = append(c.APIKeys, config.APIKey{Key: key, Name: name, Remark: remark})
+		// 明文 key 仅存储 SHA-256 哈希（可配置已有哈希值直接入库）
+		stored := key
+		if !config.IsHashedAPIKey(key) {
+			stored = config.HashAPIKey(key)
+		}
+		c.APIKeys = append(c.APIKeys, config.APIKey{Key: stored, Name: name, Remark: remark})
 		return nil
 	})
 	if err != nil {
@@ -120,7 +138,7 @@ func (h *Handler) updateKey(w http.ResponseWriter, r *http.Request) {
 	err := h.Store.Update(func(c *config.Config) error {
 		idx := -1
 		for i, item := range c.APIKeys {
-			if item.Key == key {
+			if config.APIKeyMatches(item, key) {
 				idx = i
 				break
 			}
@@ -148,7 +166,7 @@ func (h *Handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 	err := h.Store.Update(func(c *config.Config) error {
 		idx := -1
 		for i, item := range c.APIKeys {
-			if item.Key == key {
+			if config.APIKeyMatches(item, key) {
 				idx = i
 				break
 			}

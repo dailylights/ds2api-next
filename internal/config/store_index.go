@@ -5,7 +5,16 @@ func (s *Store) rebuildIndexes() {
 	prevStatus := s.accTest
 	s.keyMap = make(map[string]struct{}, len(s.cfg.Keys))
 	for _, k := range s.cfg.Keys {
+		if hexPart := HashedAPIKeyHex(k); hexPart != "" {
+			continue // 哈希条目进 keyHashMap，不做明文匹配
+		}
 		s.keyMap[k] = struct{}{}
+	}
+	s.keyHashMap = make(map[string]struct{}, len(s.cfg.APIKeys))
+	for _, item := range s.cfg.APIKeys {
+		if hexPart := HashedAPIKeyHex(item.Key); hexPart != "" {
+			s.keyHashMap[hexPart] = struct{}{}
+		}
 	}
 	s.accMap = make(map[string]int, len(s.cfg.Accounts))
 	s.accTest = make(map[string]string, len(s.cfg.Accounts))

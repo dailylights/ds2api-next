@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 )
@@ -155,4 +157,44 @@ func equalAPIKeys(a, b []APIKey) bool {
 			strings.TrimSpace(x.Name) == strings.TrimSpace(y.Name) &&
 			strings.TrimSpace(x.Remark) == strings.TrimSpace(y.Remark)
 	})
+}
+
+// APIKeyHashPrefix 标识 SHA-256 哈希存储的 API key（借鉴仅存哈希的密钥管理方式）。
+// 存储格式为 "sha256:<hex>"，明文仅在创建/配置时存在。
+const APIKeyHashPrefix = "sha256:"
+
+// IsHashedAPIKey 判断存储的 key 是否为哈希形式。
+func IsHashedAPIKey(k string) bool {
+	return strings.HasPrefix(strings.TrimSpace(k), APIKeyHashPrefix)
+}
+
+// HashAPIKey 将明文 key 转为哈希存储形式。
+func HashAPIKey(plain string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(plain)))
+	return APIKeyHashPrefix + hex.EncodeToString(sum[:])
+}
+
+// HashedAPIKeyHex 返回哈希条目的 hex 部分（非哈希条目返回空串）。
+func HashedAPIKeyHex(k string) string {
+	k = strings.TrimSpace(k)
+	if !IsHashedAPIKey(k) {
+		return ""
+	}
+	return strings.TrimPrefix(k, APIKeyHashPrefix)
+}
+
+// APIKeyMatches 判断候选明文 key 是否命中存储条目（支持明文与哈希两种存储）。
+func APIKeyMatches(item APIKey, candidate string) bool {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" || strings.TrimSpace(item.Key) == "" {
+		return false
+	}
+	if strings.TrimSpace(item.Key) == candidate {
+		return true
+	}
+	if hexPart := HashedAPIKeyHex(item.Key); hexPart != "" {
+		sum := sha256.Sum256([]byte(candidate))
+		return hex.EncodeToString(sum[:]) == hexPart
+	}
+	return false
 }

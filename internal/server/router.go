@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"ds2api/internal/httpapi/openai/responses"
 	"ds2api/internal/httpapi/openai/shared"
 	"ds2api/internal/httpapi/requestbody"
+	"ds2api/internal/ratelimit"
 	"ds2api/internal/webui"
 )
 
@@ -96,26 +98,34 @@ func NewApp() (*App, error) {
 	r.Head("/healthz", healthzHandler)
 	r.Get("/readyz", readyzHandler)
 	r.Head("/readyz", readyzHandler)
-	r.Get("/v1/models", modelsHandler.ListModels)
-	r.Get("/v1/models/{model_id}", modelsHandler.GetModel)
-	r.Post("/v1/chat/completions", chatHandler.ChatCompletions)
-	r.Post("/v1/responses", responsesHandler.Responses)
-	r.Get("/v1/responses/{response_id}", responsesHandler.GetResponseByID)
-	r.Post("/v1/files", filesHandler.UploadFile)
-	r.Get("/v1/files/{file_id}", filesHandler.RetrieveFile)
-	r.Post("/v1/embeddings", embeddingsHandler.Embeddings)
-	// Root OpenAI aliases support clients configured with the bare DS2API service URL.
-	r.Get("/models", modelsHandler.ListModels)
-	r.Get("/models/{model_id}", modelsHandler.GetModel)
-	r.Post("/chat/completions", chatHandler.ChatCompletions)
-	r.Post("/responses", responsesHandler.Responses)
-	r.Get("/responses/{response_id}", responsesHandler.GetResponseByID)
-	r.Post("/files", filesHandler.UploadFile)
-	r.Get("/files/{file_id}", filesHandler.RetrieveFile)
-	r.Post("/embeddings", embeddingsHandler.Embeddings)
-	claude.RegisterRoutes(r, claudeHandler)
-	gemini.RegisterRoutes(r, geminiHandler)
-	ollama.RegisterRoutes(r, ollamaHandler)
+
+	// API 面（/v1 与各协议别名）套用可选的滑动窗口限流：
+	// DS2API_RATELIMIT_PER_KEY_PER_MINUTE / DS2API_RATELIMIT_PER_IP_PER_MINUTE（0 = 关闭）
+	r.Group(func(api chi.Router) {
+		if limiter := rateLimiter(); limiter != nil {
+			api.Use(limiter)
+		}
+		api.Get("/v1/models", modelsHandler.ListModels)
+		api.Get("/v1/models/{model_id}", modelsHandler.GetModel)
+		api.Post("/v1/chat/completions", chatHandler.ChatCompletions)
+		api.Post("/v1/responses", responsesHandler.Responses)
+		api.Get("/v1/responses/{response_id}", responsesHandler.GetResponseByID)
+		api.Post("/v1/files", filesHandler.UploadFile)
+		api.Get("/v1/files/{file_id}", filesHandler.RetrieveFile)
+		api.Post("/v1/embeddings", embeddingsHandler.Embeddings)
+		// Root OpenAI aliases support clients configured with the bare DS2API service URL.
+		api.Get("/models", modelsHandler.ListModels)
+		api.Get("/models/{model_id}", modelsHandler.GetModel)
+		api.Post("/chat/completions", chatHandler.ChatCompletions)
+		api.Post("/responses", responsesHandler.Responses)
+		api.Get("/responses/{response_id}", responsesHandler.GetResponseByID)
+		api.Post("/files", filesHandler.UploadFile)
+		api.Get("/files/{file_id}", filesHandler.RetrieveFile)
+		api.Post("/embeddings", embeddingsHandler.Embeddings)
+		claude.RegisterRoutes(api, claudeHandler)
+		gemini.RegisterRoutes(api, geminiHandler)
+		ollama.RegisterRoutes(api, ollamaHandler)
+	})
 	r.Route("/admin", func(ar chi.Router) {
 		admin.RegisterRoutes(ar, adminHandler)
 	})
@@ -410,4 +420,97 @@ func WriteUnhandledError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusInternalServerError)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": "api_error", "message": "Internal Server Error", "detail": err.Error()}})
+}
+
+// rateLimiter 构建可选的滑动窗口限流中间件（按 API key 与客户端 IP 双维度）。
+// 未配置（或配置为 0）时返回 nil，即完全关闭限流。
+func rateLimiter() func(http.Handler) http.Handler {
+	envInt := func(name string) int {
+		v := strings.TrimSpace(os.Getenv(name))
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return 0
+		}
+		return n
+	}
+	perKey := envInt("DS2API_RATELIMIT_PER_KEY_PER_MINUTE")
+	perIP := envInt("DS2API_RATELIMIT_PER_IP_PER_MINUTE")
+	if perKey <= 0 && perIP <= 0 {
+		return nil
+	}
+	keyLimiter := ratelimit.New(perKey, time.Minute)
+	ipLimiter := ratelimit.New(perIP, time.Minute)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			callerKey := strings.TrimSpace(bearerToken(req))
+			ip := clientIP(req)
+
+			var limited bool
+			var remaining int
+			var resetAt time.Time
+			check := func(l *ratelimit.Limiter, key string, enabled bool) {
+				if enabled && key != "" {
+					allowed, rem, reset := l.Allow(key, time.Now())
+					if !allowed {
+						limited = true
+					}
+					// 用更紧的配额作为展示值
+					if remaining < 0 || rem < remaining {
+						remaining = rem
+						resetAt = reset
+					}
+				}
+			}
+			remaining = -1
+			check(keyLimiter, callerKey, perKey > 0)
+			check(ipLimiter, ip, perIP > 0)
+
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(effectiveLimit(perKey, perIP)))
+			if remaining >= 0 {
+				w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+			}
+			if !resetAt.IsZero() {
+				w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetAt.Unix(), 10))
+			}
+			if limited {
+				w.Header().Set("Retry-After", "30")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded","type":"rate_limit_error"}}`))
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+}
+
+func effectiveLimit(perKey, perIP int) int {
+	if perKey > 0 && perIP > 0 {
+		if perKey < perIP {
+			return perKey
+		}
+		return perIP
+	}
+	if perKey > 0 {
+		return perKey
+	}
+	return perIP
+}
+
+func bearerToken(req *http.Request) string {
+	header := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
+		return strings.TrimSpace(header[7:])
+	}
+	return strings.TrimSpace(req.Header.Get("x-api-key"))
+}
+
+func clientIP(req *http.Request) string {
+	host := req.RemoteAddr
+	if idx := strings.LastIndex(host, ":"); idx > 0 {
+		host = host[:idx]
+	}
+	return host
 }

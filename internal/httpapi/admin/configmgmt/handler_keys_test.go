@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"ds2api/internal/config"
 )
 
 func TestKeyEndpointsPreserveStructuredMetadata(t *testing.T) {
@@ -67,10 +69,11 @@ func TestKeyEndpointsPreserveStructuredMetadata(t *testing.T) {
 	}
 
 	snap = h.Store.Snapshot()
-	if len(snap.APIKeys) != 1 || snap.APIKeys[0].Key != "k2" {
+	// 明文 key 入库即哈希存储：剩余条目应为 k2 的哈希形式
+	if len(snap.APIKeys) != 1 || snap.APIKeys[0].Key != config.HashAPIKey("k2") {
 		t.Fatalf("unexpected api keys after delete: %#v", snap.APIKeys)
 	}
-	if len(snap.Keys) != 1 || snap.Keys[0] != "k2" {
+	if len(snap.Keys) != 1 || snap.Keys[0] != config.HashAPIKey("k2") {
 		t.Fatalf("unexpected legacy keys after delete: %#v", snap.Keys)
 	}
 }

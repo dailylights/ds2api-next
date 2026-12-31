@@ -1,7 +1,9 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -15,9 +17,11 @@ type Store struct {
 	cfg     Config
 	path    string
 	fromEnv bool
-	keyMap  map[string]struct{} // O(1) API key lookup index
-	accMap  map[string]int      // O(1) account lookup: identifier -> slice index
-	accTest map[string]string   // runtime-only account test status cache
+	keyMap  map[string]struct{} // O(1) API key lookup index (plaintext entries)
+	// keyHashMap 保存哈希存储条目的 hex（sha256），用于哈希形式 API key 的验证
+	keyHashMap map[string]struct{}
+	accMap     map[string]int    // O(1) account lookup: identifier -> slice index
+	accTest    map[string]string // runtime-only account test status cache
 }
 
 func LoadStore() *Store {
@@ -146,8 +150,17 @@ func (s *Store) Snapshot() Config {
 func (s *Store) HasAPIKey(k string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	_, ok := s.keyMap[k]
-	return ok
+	if _, ok := s.keyMap[k]; ok {
+		return true
+	}
+	// 哈希存储条目：比较 sha256(候选明文)
+	if len(s.keyHashMap) > 0 {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(k)))
+		if _, ok := s.keyHashMap[hex.EncodeToString(sum[:])]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) Keys() []string {
