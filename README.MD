@@ -2,7 +2,13 @@
   <img src="webui/public/ds2api-favicon.svg" width="128" height="128" alt="DS2API icon" />
 </p>
 
-# DS2API
+# DS2API · next
+
+> [!IMPORTANT]
+> **本项目名为 `ds2api-next`**——[CJackHwang/ds2api](https://github.com/CJackHwang/ds2api) 的续作维护分支（上游已于 2026-05 宣布无限期停更，本分支即后续维护主线）。
+> 相对上游 v4.6.1 的增强：**HIF 风控令牌对齐 + 按账号派生设备指纹**（缓解大面积禁言）、登录禁言早检、账号启用/禁用与健康退避自愈、浏览器 Cookie 支持、滑动窗口限流 + API Key 哈希存储、用量统计、Idempotency-Key 幂等重试、opt-in 上游会话复用、`DS2API_HOST` 绑定。
+> 配套 DSH 插件：[dailylights/dsh-ds2api](https://github.com/dailylights/dsh-ds2api)（随 DeepSeek Harness 引擎启动，支持 cordis webServer 反代）。
+> 双渠道同步：GitHub 与 [Gitee](https://gitee.com/dailylights/ds2api-next) 每次提交同步更新。
 
 <a href="https://trendshift.io/repositories/24508" target="_blank"><img src="https://trendshift.io/api/badge/repositories/24508" alt="CJackHwang%2Fds2api | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
