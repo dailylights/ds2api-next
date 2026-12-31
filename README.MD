@@ -61,6 +61,7 @@
   - [方式二：Docker 运行](#方式二docker-运行)
   - [方式三：Vercel 部署](#方式三vercel-部署)
   - [方式四：本地源码运行](#方式四本地源码运行)
+  - [方式五：随 DSH 引擎启动（DSH 插件部署）](#方式五随-dsh-引擎启动dsh-插件部署)
 - [配置说明](#配置说明)
 - [鉴权模式](#鉴权模式)
 - [并发模型](#并发模型)
@@ -328,6 +329,68 @@ go run ./cmd/ds2api
 服务实际绑定：`0.0.0.0:5001`，因此同一局域网设备通常也可以通过你的内网 IP 访问。
 
 > **WebUI 自动构建**：本地首次启动时，若 WebUI 静态目录不存在，会自动尝试执行 `npm ci --prefix webui`（仅在缺少依赖时）和 `npm run build --prefix webui -- --outDir static/admin --emptyOutDir`（需要本机有 Node.js 和 npm；静态目录可用 `DS2API_STATIC_ADMIN_DIR` 覆盖）。你也可以手动构建：`./scripts/build-webui.sh`
+
+### 方式五：随 DSH 引擎启动（DSH 插件部署）
+
+通过配套插件 [dailylights/dsh-ds2api](https://github.com/dailylights/dsh-ds2api)（Gitee 镜像：[dailylights/dsh-ds2api](https://gitee.com/dailylights/dsh-ds2api)），把 ds2api-next 作为后台服务随 DeepSeek Harness (DSH) 引擎自动启动：**随引擎启动 / 崩溃自动重启（3s 退避）/ 随引擎退出优雅停止**，并支持 cordis 宿主的 WebServer 反代挂载。
+
+**第 1 步：安装插件**
+
+```bash
+# 方式一：DSH 命令行（推荐）
+dsh plugin --profile web add "github:dailylights/dsh-ds2api"
+
+# 方式二：手动安装到 DSH 运行目录（如 ~/.dsh/profiles/web）
+git clone https://github.com/dailylights/dsh-ds2api.git
+cd dsh-ds2api
+bash scripts/fetch-binaries.sh    # 下载当前平台二进制 + 管理面板静态资源
+```
+
+**第 2 步：配置二进制来源**
+
+插件安装后需要一份与当前平台匹配的 ds2api 二进制（约 22MB，不入 git）：
+
+```bash
+# 默认拉取上游 CJackHwang/ds2api 的 latest release
+bash scripts/fetch-binaries.sh
+
+# 使用本仓库（ds2api-next，含全部风控与稳定性增强）的构建产物：
+DS2API_RELEASE_REPO=dailylights/ds2api-next bash scripts/fetch-binaries.sh
+
+# 或从源码交叉编译全平台（含 WebUI 静态资源同步）
+bash scripts/build-binaries.sh /path/to/ds2api-next
+```
+
+> ⚠️ 管理面板从磁盘 `static/admin` 加载（非 go:embed），二进制必须与 `static/` 目录配套——两个脚本已自动处理，请勿只拷贝二进制。
+
+**第 3 步：插件配置**（cordis.yml 或宿主设置面板）
+
+```yaml
+# cordis.yml 示例
+ds2api:
+  port: 22218          # 本机服务端口
+  mountPath: /ds2api   # 宿主 WebServer 挂载前缀
+  # adminKey: sk-xxx   # 缺省自动生成（启动日志中打印）
+  # binaryPath: /path/to/ds2api-linux-x64   # 显式指定二进制
+  # dataDir: /path/to/persist               # 配置与日志目录（默认插件 data/）
+```
+
+| 配置键 | 默认值 | 说明 |
+|---|---|---|
+| `port` | `22218` | ds2api 本机端口 |
+| `host` | cordis 模式 `127.0.0.1` / 兼容模式 `0.0.0.0` | 绑定地址 |
+| `mountPath` | `/ds2api` | 宿主 WebServer 反代挂载前缀 |
+| `adminKey` | 自动生成 | 管理台密钥（见启动日志） |
+| `binaryPath` | 自动探测 `bin/ds2api-<os>-<arch>` | 显式指定可执行文件 |
+| `dataDir` | 插件 `data/` | `config.json` 与日志持久化目录 |
+
+**第 4 步：访问服务**
+
+- **cordis 宿主（推荐）**：宿主 `ctx.inject(['webServer'])` 自动把服务挂到 `/ds2api/` 前缀——API 走 `<宿主地址>/ds2api/v1/...`，管理台走 `<宿主地址>/ds2api/admin`，**外部只需宿主一个端口**，ds2api 本体仅绑 `127.0.0.1`
+- **兼容生命周期宿主**：服务独立端口运行，侧边栏出现「DS2API 服务」视图（iframe 内嵌管理台），也可直接访问 `http://127.0.0.1:22218/admin`
+- 宿主不提供 `webServer` 容器时，cordis 模式自动退回独立端口，服务不受影响
+
+> 账号池、API Key、会话复用等所有配置都在管理台完成，与独立部署完全一致；插件只是进程包装层与宿主集成层，不改变 ds2api 行为。
 
 ## 配置说明
 
