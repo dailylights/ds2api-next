@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"ds2api/internal/auth"
+	dsprotocol "ds2api/internal/deepseek/protocol"
 )
 
 // accountCookieStore 维护每个托管账号的动态 Cookie（来自上游 Set-Cookie 响应头）。
@@ -65,12 +66,14 @@ func buildCookieHeader(static string, dynamic map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// applyAccountCookies 在上游请求发出前注入账号 Cookie（静态配置 + 动态合并）。
-func (c *Client) applyAccountCookies(ctx context.Context, req *http.Request) {
+// applyAccountIdentity 在上游请求发出前注入账号身份：
+// X-Device-Id（按账号派生的设备 UUID）与 Cookie（静态配置 + 动态合并）。
+func (c *Client) applyAccountIdentity(ctx context.Context, req *http.Request) {
 	a, ok := auth.FromContext(ctx)
 	if !ok || a == nil || !a.UseConfigToken || strings.TrimSpace(a.AccountID) == "" {
 		return
 	}
+	req.Header.Set(hifDeviceHeader, dsprotocol.DeriveDeviceUUID(a.AccountID))
 	static := ""
 	if a.UseConfigToken && a.AccountID != "" {
 		static = a.Account.Cookies

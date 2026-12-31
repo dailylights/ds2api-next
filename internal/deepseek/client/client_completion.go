@@ -53,7 +53,8 @@ func (c *Client) streamPostWithFallback(ctx context.Context, doer trans.Doer, ur
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	c.applyAccountCookies(ctx, req)
+	c.applyAccountIdentity(ctx, req)
+	c.applyHifTokens(ctx, req)
 	resp, err := doer.Do(req)
 	if err != nil {
 		if allowFallback {
@@ -65,7 +66,8 @@ func (c *Client) streamPostWithFallback(ctx context.Context, doer trans.Doer, ur
 			for k, v := range headers {
 				req2.Header.Set(k, v)
 			}
-			c.applyAccountCookies(ctx, req2)
+			c.applyAccountIdentity(ctx, req2)
+			c.applyHifTokens(ctx, req2)
 			resp, fbErr := clients.fallbackS.Do(req2)
 			if fbErr != nil {
 				return nil, fbErr

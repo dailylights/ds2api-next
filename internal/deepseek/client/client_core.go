@@ -29,6 +29,8 @@ type Client struct {
 	proxyClientsMu sync.RWMutex
 	proxyClients   map[string]requestClients
 	cookies        *accountCookieStore
+	hifEnabled     bool
+	hif            *hifRegistry
 }
 
 func NewClient(store *config.Store, resolver *auth.Resolver) *Client {
@@ -43,6 +45,8 @@ func NewClient(store *config.Store, resolver *auth.Resolver) *Client {
 		maxRetries:   3,
 		proxyClients: map[string]requestClients{},
 		cookies:      newAccountCookieStore(),
+		hifEnabled:   HifEnabled(),
+		hif:          newHifRegistry(),
 	}
 }
 

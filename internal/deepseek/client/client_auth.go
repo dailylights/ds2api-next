@@ -15,9 +15,11 @@ import (
 
 func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) {
 	clients := c.requestClientsForAccount(acc)
+	// 设备身份按账号派生：多账号共用同一 device_id 会被风控关联为同一设备
+	deviceID := dsprotocol.DeriveDeviceUUID(acc.Identifier())
 	payload := map[string]any{
 		"password":  strings.TrimSpace(acc.Password),
-		"device_id": "deepseek_to_api",
+		"device_id": deviceID,
 		"os":        "android",
 	}
 	if email := strings.TrimSpace(acc.Email); email != "" {
@@ -29,7 +31,9 @@ func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) 
 	} else {
 		return "", errors.New("missing email/mobile")
 	}
-	resp, err := c.postJSON(ctx, clients.regular, clients.fallback, dsprotocol.DeepSeekLoginURL, dsprotocol.BaseHeaders, payload)
+	loginHeaders := cloneStringMap(dsprotocol.BaseHeaders)
+	loginHeaders["X-Device-Id"] = deviceID
+	resp, err := c.postJSON(ctx, clients.regular, clients.fallback, dsprotocol.DeepSeekLoginURL, loginHeaders, payload)
 	if err != nil {
 		return "", err
 	}

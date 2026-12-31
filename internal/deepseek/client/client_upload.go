@@ -205,7 +205,7 @@ func (c *Client) doUpload(ctx context.Context, doer trans.Doer, _ trans.Doer, ur
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	c.applyAccountCookies(ctx, req)
+	c.applyAccountIdentity(ctx, req)
 	resp, err := doer.Do(req)
 	if err == nil {
 		c.captureAccountSetCookies(ctx, resp)
