@@ -115,3 +115,6 @@ func TestNormalizeClaudeRequestPrefersGlobalAliasMapping(t *testing.T) {
 		t.Fatalf("expected global alias to win for explicit model, got=%q", out.Standard.ResolvedModel)
 	}
 }
+
+func (mockClaudeConfig mockClaudeConfig) SessionReuseEnabled() bool   { return false }
+func (mockClaudeConfig mockClaudeConfig) SessionReuseTTLSeconds() int { return 900 }

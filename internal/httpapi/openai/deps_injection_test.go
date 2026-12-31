@@ -107,3 +107,6 @@ func TestNormalizeOpenAIResponsesRequestAlwaysAcceptsWideInput(t *testing.T) {
 		t.Fatalf("unexpected final prompt: %q", out.FinalPrompt)
 	}
 }
+
+func (mockOpenAIConfig mockOpenAIConfig) SessionReuseEnabled() bool   { return false }
+func (mockOpenAIConfig mockOpenAIConfig) SessionReuseTTLSeconds() int { return 900 }

@@ -251,3 +251,6 @@ func TestClaudeProxyTranslatesInlineImageToOpenAIDataURL(t *testing.T) {
 		t.Fatalf("expected translated data url, got %#v", imageBlock)
 	}
 }
+
+func (claudeProxyStoreStub claudeProxyStoreStub) SessionReuseEnabled() bool   { return false }
+func (claudeProxyStoreStub claudeProxyStoreStub) SessionReuseTTLSeconds() int { return 900 }

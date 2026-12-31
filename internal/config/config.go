@@ -18,6 +18,7 @@ type Config struct {
 	Responses         ResponsesConfig         `json:"responses,omitempty"`
 	Embeddings        EmbeddingsConfig        `json:"embeddings,omitempty"`
 	AutoDelete        AutoDeleteConfig        `json:"auto_delete"`
+	SessionReuse      SessionReuseConfig      `json:"session_reuse"`
 	CurrentInputFile  CurrentInputFileConfig  `json:"current_input_file,omitempty"`
 	ThinkingInjection ThinkingInjectionConfig `json:"thinking_injection,omitempty"`
 	Vercel            VercelConfig            `json:"vercel,omitempty"`
@@ -166,6 +167,11 @@ type ResponsesConfig struct {
 
 type EmbeddingsConfig struct {
 	Provider string `json:"provider,omitempty"`
+}
+
+type SessionReuseConfig struct {
+	Enabled    bool `json:"enabled,omitempty"`
+	TTLSeconds int  `json:"ttl_seconds,omitempty"`
 }
 
 type AutoDeleteConfig struct {

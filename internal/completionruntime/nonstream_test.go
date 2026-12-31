@@ -20,6 +20,12 @@ type fakeDeepSeekCaller struct {
 	uploads            []dsclient.UploadFileRequest
 	completionAccounts []string
 	sessionByAccount   bool
+	deletedSessions    []string
+}
+
+func (f *fakeDeepSeekCaller) DeleteSessionForToken(_ context.Context, _ string, sessionID string) (*dsclient.DeleteSessionResult, error) {
+	f.deletedSessions = append(f.deletedSessions, sessionID)
+	return &dsclient.DeleteSessionResult{}, nil
 }
 
 type currentInputRuntimeConfig struct{}

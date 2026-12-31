@@ -63,3 +63,10 @@ func TestClaudeMessagesStreamStatusCapturedAs200(t *testing.T) {
 		t.Fatalf("expected captured status 200 (not 000), got %d", statuses[0])
 	}
 }
+
+func (streamStatusClaudeStoreStub streamStatusClaudeStoreStub) SessionReuseEnabled() bool {
+	return false
+}
+func (streamStatusClaudeStoreStub streamStatusClaudeStoreStub) SessionReuseTTLSeconds() int {
+	return 900
+}

@@ -113,6 +113,7 @@ func (h *Handler) Responses(w http.ResponseWriter, r *http.Request) {
 		result, outErr := completionruntime.ExecuteNonStreamWithRetry(r.Context(), h.DS, a, stdReq, completionruntime.Options{
 			RetryEnabled:     true,
 			CurrentInputFile: h.Store,
+			SessionReuse:     h.Store,
 		})
 		if outErr != nil {
 			if historySession != nil {
@@ -134,6 +135,7 @@ func (h *Handler) Responses(w http.ResponseWriter, r *http.Request) {
 
 	start, outErr := completionruntime.StartCompletion(r.Context(), h.DS, a, stdReq, completionruntime.Options{
 		CurrentInputFile: h.Store,
+		SessionReuse:     h.Store,
 	})
 	if outErr != nil {
 		if historySession != nil {

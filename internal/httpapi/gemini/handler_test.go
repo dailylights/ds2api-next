@@ -597,3 +597,9 @@ func geminiPartsFromFrame(frame map[string]any) []map[string]any {
 	}
 	return parts
 }
+
+func (testGeminiConfig testGeminiConfig) SessionReuseEnabled() bool   { return false }
+func (testGeminiConfig testGeminiConfig) SessionReuseTTLSeconds() int { return 900 }
+func (d *testGeminiDS) DeleteSessionForToken(context.Context, string, string) (*dsclient.DeleteSessionResult, error) {
+	return &dsclient.DeleteSessionResult{}, nil
+}

@@ -28,6 +28,8 @@ type ConfigReader interface {
 	CurrentInputFileEnabled() bool
 	CurrentInputFileMinChars() int
 	AutoDeleteMode() string
+	SessionReuseEnabled() bool
+	SessionReuseTTLSeconds() int
 }
 
 type OpenAIChatRunner interface {

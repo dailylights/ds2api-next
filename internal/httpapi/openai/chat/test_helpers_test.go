@@ -206,3 +206,6 @@ func historySplitTestMessages() []any {
 		map[string]any{"role": "user", "content": "latest user turn"},
 	}
 }
+
+func (mockOpenAIConfig mockOpenAIConfig) SessionReuseEnabled() bool   { return false }
+func (mockOpenAIConfig mockOpenAIConfig) SessionReuseTTLSeconds() int { return 900 }

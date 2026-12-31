@@ -38,6 +38,8 @@ type ConfigStore interface {
 	ThinkingInjectionEnabled() bool
 	ThinkingInjectionPrompt() string
 	AutoDeleteSessions() bool
+	SessionReuseEnabled() bool
+	SessionReuseTTLSeconds() int
 }
 
 type PoolController interface {

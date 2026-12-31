@@ -42,6 +42,7 @@ func (c Config) MarshalJSON() ([]byte, error) {
 		m["embeddings"] = c.Embeddings
 	}
 	m["auto_delete"] = c.AutoDelete
+	m["session_reuse"] = c.SessionReuse
 	if c.CurrentInputFile.Enabled != nil || c.CurrentInputFile.MinChars != 0 {
 		m["current_input_file"] = c.CurrentInputFile
 	}
@@ -114,6 +115,10 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 			if err := json.Unmarshal(v, &c.Embeddings); err != nil {
 				return fmt.Errorf("invalid field %q: %w", k, err)
 			}
+		case "session_reuse":
+			if err := json.Unmarshal(v, &c.SessionReuse); err != nil {
+				return fmt.Errorf("session_reuse: %w", err)
+			}
 		case "auto_delete":
 			if err := json.Unmarshal(v, &c.AutoDelete); err != nil {
 				return fmt.Errorf("invalid field %q: %w", k, err)
@@ -163,6 +168,7 @@ func (c Config) Clone() Config {
 		Responses:    c.Responses,
 		Embeddings:   c.Embeddings,
 		AutoDelete:   c.AutoDelete,
+		SessionReuse: c.SessionReuse,
 		CurrentInputFile: CurrentInputFileConfig{
 			Enabled:  cloneBoolPtr(c.CurrentInputFile.Enabled),
 			MinChars: c.CurrentInputFile.MinChars,

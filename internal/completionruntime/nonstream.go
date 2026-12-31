@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"ds2api/internal/assistantturn"
 	"ds2api/internal/auth"
@@ -22,6 +23,13 @@ type DeepSeekCaller interface {
 	GetPow(ctx context.Context, a *auth.RequestAuth, maxAttempts int) (string, error)
 	UploadFile(ctx context.Context, a *auth.RequestAuth, req dsclient.UploadFileRequest, maxAttempts int) (*dsclient.UploadFileResult, error)
 	CallCompletion(ctx context.Context, a *auth.RequestAuth, payload map[string]any, powResp string, maxAttempts int) (*http.Response, error)
+	DeleteSessionForToken(ctx context.Context, token string, sessionID string) (*dsclient.DeleteSessionResult, error)
+}
+
+// SessionReuseConfigReader 暴露上游会话复用的配置开关。
+type SessionReuseConfigReader interface {
+	SessionReuseEnabled() bool
+	SessionReuseTTLSeconds() int
 }
 
 type Options struct {
@@ -30,6 +38,7 @@ type Options struct {
 	RetryEnabled          bool
 	RetryMaxAttempts      int
 	CurrentInputFile      history.CurrentInputConfigReader
+	SessionReuse          SessionReuseConfigReader
 }
 
 type NonStreamResult struct {
@@ -57,20 +66,58 @@ func StartCompletion(ctx context.Context, ds DeepSeekCaller, a *auth.RequestAuth
 	if prepErr != nil {
 		return StartResult{Request: stdReq}, prepErr
 	}
-	sessionID, err := ds.CreateSession(ctx, a, maxAttempts)
-	if err != nil {
-		return StartResult{Request: stdReq}, authOutputError(a)
+	// 上游会话复用（opt-in）：prompt 为上次前缀扩展时复用 session 只发增量
+	reuseEnabled := opts.SessionReuse != nil && opts.SessionReuse.SessionReuseEnabled() && a.UseConfigToken
+	reuseTTL := time.Duration(0)
+	if opts.SessionReuse != nil {
+		reuseTTL = time.Duration(opts.SessionReuse.SessionReuseTTLSeconds()) * time.Second
+	}
+	var reuseKeyStr, delta string
+	reuseMode := false
+	sessionID := ""
+	var err error
+	if reuseEnabled {
+		modelID := stdReq.ResolvedModel
+		if modelID == "" {
+			modelID = stdReq.RequestedModel
+		}
+		reuseKeyStr = sessionReuseKey(a.CallerID, a.AccountID, modelID, stdReq.Thinking, stdReq.Search)
+		sessionID, delta, reuseMode = tryReuseSession(reuseCache, reuseKeyStr, stdReq.FinalPrompt, reuseEnabled, reuseTTL)
+	}
+	if !reuseMode {
+		sessionID, err = ds.CreateSession(ctx, a, maxAttempts)
+		if err != nil {
+			return StartResult{Request: stdReq}, authOutputError(a)
+		}
 	}
 	pow, err := ds.GetPow(ctx, a, maxAttempts)
 	if err != nil {
 		return StartResult{SessionID: sessionID, Request: stdReq}, &assistantturn.OutputError{Status: http.StatusUnauthorized, Message: "Failed to get PoW (invalid token or unknown error).", Code: "error"}
 	}
 	payload := stdReq.CompletionPayload(sessionID)
+	if reuseMode {
+		payload["prompt"] = delta
+	}
 	resp, err := ds.CallCompletion(ctx, a, payload, pow, maxAttempts)
 	if err != nil {
 		return StartResult{SessionID: sessionID, Payload: payload, Pow: pow, Request: stdReq}, &assistantturn.OutputError{Status: http.StatusInternalServerError, Message: "Failed to get completion.", Code: "error"}
 	}
+	if reuseEnabled {
+		if evicted := reuseCache.put(reuseKeyStr, sessionID, stdReq.FinalPrompt, reuseTTL); evicted != "" && evicted != sessionID {
+			go deleteSessionBestEffort(ds, a, evicted)
+		}
+	}
 	return StartResult{SessionID: sessionID, Payload: payload, Pow: pow, Response: resp, Request: stdReq}, nil
+}
+
+// deleteSessionBestEffort 后台尽力删除被替换的上游会话，失败不影响主流程。
+func deleteSessionBestEffort(ds DeepSeekCaller, a *auth.RequestAuth, sessionID string) {
+	if ds == nil || a == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(a.DeepSeekToken) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = ds.DeleteSessionForToken(ctx, a.DeepSeekToken, sessionID)
 }
 
 func prepareCurrentInputFile(ctx context.Context, ds DeepSeekCaller, a *auth.RequestAuth, stdReq promptcompat.StandardRequest, opts Options) (promptcompat.StandardRequest, *assistantturn.OutputError) {

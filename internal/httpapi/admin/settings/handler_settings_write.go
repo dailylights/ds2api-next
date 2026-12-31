@@ -59,6 +59,18 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if embeddingsCfg != nil && strings.TrimSpace(embeddingsCfg.Provider) != "" {
 			c.Embeddings.Provider = strings.TrimSpace(embeddingsCfg.Provider)
 		}
+		if raw, ok := req["session_reuse"].(map[string]any); ok {
+			cfg := config.SessionReuseConfig{}
+			if v, exists := raw["enabled"]; exists {
+				cfg.Enabled = boolFrom(v)
+			}
+			if v, exists := raw["ttl_seconds"]; exists {
+				if n := intFrom(v); n >= 0 && n <= 86400 {
+					cfg.TTLSeconds = n
+				}
+			}
+			c.SessionReuse = cfg
+		}
 		if autoDeleteCfg != nil {
 			c.AutoDelete.Mode = autoDeleteCfg.Mode
 			c.AutoDelete.Sessions = autoDeleteCfg.Sessions

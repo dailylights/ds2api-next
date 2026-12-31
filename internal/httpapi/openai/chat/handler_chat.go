@@ -87,6 +87,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 		result, outErr := completionruntime.ExecuteNonStreamWithRetry(r.Context(), h.DS, a, stdReq, completionruntime.Options{
 			RetryEnabled:     true,
 			CurrentInputFile: h.Store,
+			SessionReuse:     h.Store,
 		})
 		sessionID = result.SessionID
 		if outErr != nil {
@@ -108,6 +109,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	start, outErr := completionruntime.StartCompletion(r.Context(), h.DS, a, stdReq, completionruntime.Options{
 		CurrentInputFile: h.Store,
+		SessionReuse:     h.Store,
 	})
 	sessionID = start.SessionID
 	if outErr != nil {

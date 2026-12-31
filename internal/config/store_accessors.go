@@ -145,6 +145,23 @@ func (s *Store) AutoDeleteSessions() bool {
 	return s.AutoDeleteMode() != "none"
 }
 
+// SessionReuseEnabled 上游会话复用是否开启（opt-in，默认关闭）。
+func (s *Store) SessionReuseEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg.SessionReuse.Enabled
+}
+
+// SessionReuseTTLSeconds 会话复用条目的存活时间（秒），默认 900。
+func (s *Store) SessionReuseTTLSeconds() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cfg.SessionReuse.TTLSeconds > 0 {
+		return s.cfg.SessionReuse.TTLSeconds
+	}
+	return 900
+}
+
 func (s *Store) CurrentInputFileEnabled() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

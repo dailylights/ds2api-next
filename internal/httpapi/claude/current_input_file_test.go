@@ -213,3 +213,6 @@ func TestClaudeCurrentInputFileUploadsToolsSeparately(t *testing.T) {
 		t.Fatalf("live prompt should not inline tool descriptions, got %q", prompt)
 	}
 }
+
+func (claudeHistoryConfig claudeHistoryConfig) SessionReuseEnabled() bool   { return false }
+func (claudeHistoryConfig claudeHistoryConfig) SessionReuseTTLSeconds() int { return 900 }
