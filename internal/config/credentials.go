@@ -81,6 +81,15 @@ func apiKeysFromStrings(keys []string, meta map[string]APIKey) []APIKey {
 	if len(keys) == 0 {
 		return nil
 	}
+	// 哈希兼容：明文条目的元数据同时登记其哈希形式，
+	// 使哈希化后的 keys 列表仍能回查 Name/Remark 等结构化元数据。
+	lookup := make(map[string]APIKey, len(meta)*2)
+	for k, item := range meta {
+		lookup[k] = item
+		if k != "" && !IsHashedAPIKey(k) {
+			lookup[HashAPIKey(k)] = item
+		}
+	}
 	out := make([]APIKey, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
@@ -92,7 +101,7 @@ func apiKeysFromStrings(keys []string, meta map[string]APIKey) []APIKey {
 			continue
 		}
 		seen[key] = struct{}{}
-		if item, ok := meta[key]; ok {
+		if item, ok := lookup[key]; ok {
 			out = append(out, APIKey{
 				Key:    key,
 				Name:   strings.TrimSpace(item.Name),

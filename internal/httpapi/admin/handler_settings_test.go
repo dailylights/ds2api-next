@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	authn "ds2api/internal/auth"
+	"ds2api/internal/config"
 )
 
 func TestGetSettingsDefaultPasswordWarning(t *testing.T) {
@@ -489,7 +490,8 @@ func TestUpdateConfigLegacyKeysPreserveStructuredMetadata(t *testing.T) {
 	}
 
 	snap := h.Store.Snapshot()
-	if len(snap.Keys) != 2 || snap.Keys[0] != "legacy" || snap.Keys[1] != "new-key" {
+	// 明文 key 经 legacy keys 写入路径后应统一为哈希存储
+	if len(snap.Keys) != 2 || snap.Keys[0] != config.HashAPIKey("legacy") || snap.Keys[1] != config.HashAPIKey("new-key") {
 		t.Fatalf("unexpected keys after legacy config update: %#v", snap.Keys)
 	}
 	if len(snap.APIKeys) != 2 {
@@ -498,7 +500,7 @@ func TestUpdateConfigLegacyKeysPreserveStructuredMetadata(t *testing.T) {
 	if snap.APIKeys[0].Name != "primary" || snap.APIKeys[0].Remark != "prod" {
 		t.Fatalf("existing structured metadata was lost: %#v", snap.APIKeys[0])
 	}
-	if snap.APIKeys[1].Key != "new-key" || snap.APIKeys[1].Name != "" || snap.APIKeys[1].Remark != "" {
+	if snap.APIKeys[1].Key != config.HashAPIKey("new-key") || snap.APIKeys[1].Name != "" || snap.APIKeys[1].Remark != "" {
 		t.Fatalf("new legacy key should remain metadata-free: %#v", snap.APIKeys[1])
 	}
 }
