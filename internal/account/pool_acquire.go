@@ -56,6 +56,7 @@ func (p *Pool) acquireLocked(target string, exclude map[string]bool) (config.Acc
 			return config.Account{}, false
 		}
 		p.inUse[target]++
+		p.usage[target]++
 		p.bumpQueue(target)
 		return acc, true
 	}
@@ -74,6 +75,7 @@ func (p *Pool) tryAcquire(exclude map[string]bool) (config.Account, bool) {
 			continue
 		}
 		p.inUse[id]++
+		p.usage[id]++
 		p.bumpQueue(id)
 		return acc, true
 	}

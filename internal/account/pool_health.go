@@ -130,3 +130,12 @@ func (p *Pool) healthSnapshotLocked() map[string]map[string]any {
 	}
 	return out
 }
+
+// usageSnapshotLocked 返回各账号的调度次数统计（调用方需持有 p.mu）。
+func (p *Pool) usageSnapshotLocked() map[string]int64 {
+	out := make(map[string]int64, len(p.usage))
+	for id, count := range p.usage {
+		out[id] = count
+	}
+	return out
+}

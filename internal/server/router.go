@@ -32,6 +32,7 @@ import (
 	"ds2api/internal/httpapi/openai/shared"
 	"ds2api/internal/httpapi/requestbody"
 	"ds2api/internal/ratelimit"
+	"ds2api/internal/stats"
 	"ds2api/internal/webui"
 )
 
@@ -105,6 +106,7 @@ func NewApp() (*App, error) {
 		if limiter := rateLimiter(); limiter != nil {
 			api.Use(limiter)
 		}
+		api.Use(statsMiddleware())
 		api.Get("/v1/models", modelsHandler.ListModels)
 		api.Get("/v1/models/{model_id}", modelsHandler.GetModel)
 		api.Post("/v1/chat/completions", chatHandler.ChatCompletions)
@@ -513,4 +515,50 @@ func clientIP(req *http.Request) string {
 		host = host[:idx]
 	}
 	return host
+}
+
+// statsMiddleware 记录 API 面的请求量、错误率与延迟分布。
+func statsMiddleware() func(http.Handler) http.Handler {
+	st := stats.Global()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			start := time.Now()
+			ww := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(ww, req)
+			class := classifyRoute(req.URL.Path)
+			st.RecordAPIRequest(class, ww.status, time.Since(start))
+		})
+	}
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// classifyRoute 将带 ID 的路径归一化为路由分类，避免时间线被 ID 打散。
+func classifyRoute(path string) string {
+	for _, prefix := range []string{"/v1/", "/"} {
+		if strings.HasPrefix(path, prefix) {
+			trimmed := strings.Trim(path, "/")
+			parts := strings.Split(trimmed, "/")
+			for i := range parts {
+				switch parts[i] {
+				case "chat", "completions", "responses", "models", "files", "embeddings", "messages", "generateContent", "streamGenerateContent", "tag":
+					continue
+				default:
+					if i > 0 && len(parts[i]) > 20 {
+						parts[i] = ":id"
+					}
+				}
+			}
+			return strings.Join(parts, "/")
+		}
+	}
+	return path
 }

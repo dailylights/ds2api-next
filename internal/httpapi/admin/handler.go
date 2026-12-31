@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"net/http"
+
 	"github.com/go-chi/chi/v5"
 
 	"ds2api/internal/chathistory"
@@ -15,6 +17,7 @@ import (
 	adminshared "ds2api/internal/httpapi/admin/shared"
 	adminvercel "ds2api/internal/httpapi/admin/vercel"
 	adminversion "ds2api/internal/httpapi/admin/version"
+	statsutil "ds2api/internal/stats"
 )
 
 type Handler struct {
@@ -51,6 +54,9 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		admindevcapture.RegisterRoutes(pr, devCaptureHandler)
 		adminhistory.RegisterRoutes(pr, historyHandler)
 		adminversion.RegisterRoutes(pr, versionHandler)
+		pr.Get("/stats", func(w http.ResponseWriter, r *http.Request) {
+			adminshared.WriteJSON(w, http.StatusOK, statsutil.Global().Snapshot())
+		})
 	})
 }
 
