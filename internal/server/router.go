@@ -31,6 +31,7 @@ import (
 	"ds2api/internal/httpapi/openai/responses"
 	"ds2api/internal/httpapi/openai/shared"
 	"ds2api/internal/httpapi/requestbody"
+	"ds2api/internal/idempotency"
 	"ds2api/internal/ratelimit"
 	"ds2api/internal/stats"
 	"ds2api/internal/webui"
@@ -107,6 +108,7 @@ func NewApp() (*App, error) {
 			api.Use(limiter)
 		}
 		api.Use(statsMiddleware())
+		api.Use(idempotency.Middleware(idempotency.NewStore(0, 0)))
 		api.Get("/v1/models", modelsHandler.ListModels)
 		api.Get("/v1/models/{model_id}", modelsHandler.GetModel)
 		api.Post("/v1/chat/completions", chatHandler.ChatCompletions)
