@@ -6,7 +6,7 @@
 
 > [!IMPORTANT]
 > **本项目名为 `ds2api-next`**——[CJackHwang/ds2api](https://github.com/CJackHwang/ds2api) 的续作维护分支（上游已于 2026-05 宣布无限期停更，本分支即后续维护主线）。
-> 相对上游 v4.6.1 的增强：**HIF 风控令牌对齐 + 按账号派生设备指纹**（缓解大面积禁言）、登录禁言早检、账号启用/禁用与健康退避自愈、浏览器 Cookie 支持、滑动窗口限流 + API Key 哈希存储、用量统计、Idempotency-Key 幂等重试、opt-in 上游会话复用、`DS2API_HOST` 绑定、**同源网页登录自动抓取 token/cookies（支持短信/图形二次验证）**。
+> 相对上游 v4.6.1 的增强：**HIF 风控令牌对齐 + 按账号派生设备指纹**（缓解大面积禁言）、登录禁言早检、账号启用/禁用与健康退避自愈、浏览器 Cookie 支持、滑动窗口限流 + API Key 哈希存储、用量统计、Idempotency-Key 幂等重试、opt-in 上游会话复用、`DS2API_HOST` 绑定、**同源网页登录自动抓取 token/cookies（支持短信/图形二次验证，WAF 429 自动降级 + 代理出口）**。
 > 配套 DSH 插件：[dailylights/dsh-ds2api](https://github.com/dailylights/dsh-ds2api)（随 DeepSeek Harness 引擎启动，支持 cordis webServer 反代）。
 > 双渠道同步：GitHub 与 [Gitee](https://gitee.com/dailylights/ds2api-next) 每次提交同步更新。
 
@@ -424,6 +424,16 @@ ds2api:
 - DSH 插件会把上述同源前缀一并挂到宿主 WebServer，手机端浏览器同样可用。
 
 > 安全提示：捕获到的 `token` 等同于账号登录态，仍请以 `0600` 权限保护 `config.json`；不要将服务直接暴露到公网。
+
+#### 出口 IP 被 WAF 429 时的降级（v4.8.1）
+
+若本机/机房出口 IP 访问 `chat.deepseek.com` 被上游 WAF（如 `429 server: CW` / `Request Blocked`）拦截，`/login` **不会**把拦截页直接展示给用户，而是返回同源的「自动降级引导」页：
+
+1. 一键在新窗口打开官方 `https://chat.deepseek.com/sign_in`，用你自己的网络按正常流程登录（含二次验证）；
+2. 把 `Authorization: Bearer …` / `localStorage.userToken` 与可选 `Cookie` 粘贴到降级页，点「自动解析并导入账号」，后端自动解析并写入同一账号池；
+3. 也可设置 `DS2API_LOGIN_PROXY=http://127.0.0.1:7890` 让 `/login` 反代走可用出口代理，或换网络后重试。
+
+此外，托管账号密码直登在新设备/新 IP 上可能触发 `RISK_DEVICE_DETECTED` 风控；登录错误现会明确提示改用网页登录抓取 token，而不是误导用户改密码。
 
 ## 鉴权模式
 

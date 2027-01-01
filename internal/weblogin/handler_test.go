@@ -243,3 +243,68 @@ func TestLoginProxyInjectsCaptureIntoUpstreamHTML(t *testing.T) {
 		t.Fatalf("verified identity not applied: %+v", h.Store.Snapshot().Accounts)
 	}
 }
+
+func TestWafBlockRendersSameOriginFallbackPage(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Server", "CW")
+		w.Header().Set("Block-Event-Id", "08-clou-test")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`<html><body><h1>Request Blocked</h1>Huawei Cloud WAF</body></html>`))
+	}))
+	defer upstream.Close()
+
+	t.Setenv("DS2API_CONFIG_JSON", `{"accounts":[]}`)
+	store := config.LoadStore()
+	h := NewHandler(store, account.NewPool(store))
+	h.Upstream = upstream.URL
+	r := chi.NewRouter()
+	RegisterRoutes(r, h)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fallback page should render with 200, got %d", rec.Code)
+	}
+	page := rec.Body.String()
+	for _, want := range []string{"自动降级引导", "自动解析并导入账号", "/login/capture", "chat.deepseek.com/sign_in", "DS2API_LOGIN_PROXY"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("fallback page missing %q", want)
+		}
+	}
+	if strings.Contains(page, "Huawei Cloud WAF") || strings.Contains(page, "data-ds2api-login-capture") {
+		t.Fatal("raw WAF block page or capture script must not be returned")
+	}
+}
+
+func TestBareProxyPathsDoNotReturn404(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v0" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	t.Setenv("DS2API_CONFIG_JSON", `{"accounts":[]}`)
+	store := config.LoadStore()
+	h := NewHandler(store, account.NewPool(store))
+	h.Upstream = upstream.URL
+	r := chi.NewRouter()
+	RegisterRoutes(r, h)
+
+	for _, p := range []string{"/cd", "/cd/"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+			t.Fatalf("bare %s expected 302 /login, got %d %q", p, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v0", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"code":0`) {
+		t.Fatalf("bare /api/v0 should proxy upstream, got %d %s", rec.Code, rec.Body.String())
+	}
+}

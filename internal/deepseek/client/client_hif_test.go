@@ -149,3 +149,19 @@ func TestLoginMuteEarlyCheck(t *testing.T) {
 		t.Fatalf("unexpected mute until: %v", muteErr.Until)
 	}
 }
+
+func TestLoginRiskDeviceGuidance(t *testing.T) {
+	origURL := loginURL
+	defer func() { loginURL = origURL }()
+	c := NewClient(nil, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"biz_code":40012,"biz_msg":"RISK_DEVICE_DETECTED"}}`))
+	}))
+	defer srv.Close()
+	loginURL = srv.URL
+	c.testClientsOverride = &requestClients{regular: srv.Client(), fallback: srv.Client()}
+	_, err := c.Login(context.Background(), config.Account{Email: "a@b.com", Password: "p"})
+	if err == nil || !strings.Contains(err.Error(), "/login") || !strings.Contains(err.Error(), "do not change your password") {
+		t.Fatalf("expected actionable browser-login guidance, got %v", err)
+	}
+}

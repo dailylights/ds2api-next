@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,13 +54,32 @@ type Handler struct {
 }
 
 func NewHandler(store *config.Store, pool *account.Pool) *Handler {
-	return &Handler{
+	h := &Handler{
 		Store:        store,
 		Pool:         pool,
 		Upstream:     DefaultUpstreamOrigin,
 		StaticOrigin: DefaultStaticOrigin,
-		Client:       &http.Client{Timeout: 25 * time.Second},
 	}
+	// Optional outbound proxy for the login reverse-proxy (e.g. when the host's
+	// direct IP is blocked by DeepSeek WAF): DS2API_LOGIN_PROXY=http://127.0.0.1:7890
+	if raw := strings.TrimSpace(os.Getenv("DS2API_LOGIN_PROXY")); raw != "" {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			h.Client = &http.Client{
+				Timeout: 25 * time.Second,
+				Transport: &http.Transport{
+					Proxy: http.ProxyURL(u),
+					DialContext: (&net.Dialer{
+						Timeout:   10 * time.Second,
+						KeepAlive: 30 * time.Second,
+					}).DialContext,
+				},
+			}
+			config.Logger.Info("[weblogin] outbound proxy enabled", "proxy_host", u.Host)
+		} else {
+			config.Logger.Warn("[weblogin] invalid DS2API_LOGIN_PROXY, ignored")
+		}
+	}
+	return h
 }
 
 func (h *Handler) upstream() string {
@@ -87,11 +107,19 @@ func (h *Handler) client() *http.Client {
 func RegisterRoutes(r chi.Router, h *Handler) {
 	r.HandleFunc("/login", h.handleLogin)
 	r.HandleFunc("/login/*", h.handleLogin)
+	r.Get("/cd", h.handleCDRoot)
+	r.Get("/cd/", h.handleCDRoot)
 	r.HandleFunc("/cd/*", h.handleStatic)
+	r.HandleFunc("/api/v0", h.handleUpstreamPassthrough)
 	r.HandleFunc("/api/v0/*", h.handleUpstreamPassthrough)
 	r.HandleFunc("/static/*", h.handleUpstreamPassthrough)
 	r.Get("/manifest.json", h.handleUpstreamPassthrough)
 	r.Get("/favicon.ico", h.handleUpstreamPassthrough)
+}
+
+// handleCDRoot avoids a bare 404 on /cd and /cd/ (static asset proxy root).
+func (h *Handler) handleCDRoot(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
 type captureRequest struct {
@@ -178,7 +206,7 @@ func (h *Handler) handleCapture(w http.ResponseWriter, r *http.Request) {
 	verified := false
 	verifier := h.Verifier
 	if verifier == nil {
-		verifier = defaultVerifier
+		verifier = h.verifyWithUpstream
 	}
 	vEmail, vMobile, ok, verifyErr := verifier(r.Context(), req.Token, req.Cookies, h.upstream())
 	if ok {
@@ -291,9 +319,9 @@ func isHardReject(err error) bool {
 	return errors.As(err, &target)
 }
 
-// defaultVerifier checks the captured token against /api/v0/users/me (non-fatal
+// verifyWithUpstream checks the captured token against /api/v0/users/me (non-fatal
 // on network/CSP hiccups; fatal when upstream explicitly reports invalid auth).
-func defaultVerifier(ctx context.Context, token, cookies, upstream string) (string, string, bool, error) {
+func (h *Handler) verifyWithUpstream(ctx context.Context, token, cookies, upstream string) (string, string, bool, error) {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("DS2API_LOGIN_VERIFY")), "false") {
 		return "", "", false, nil
 	}
@@ -308,7 +336,7 @@ func defaultVerifier(ctx context.Context, token, cookies, upstream string) (stri
 		req.Header.Set("Cookie", cookies)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := hHTTPClient.Do(req)
+	resp, err := h.client().Do(req)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -342,8 +370,6 @@ func defaultVerifier(ctx context.Context, token, cookies, upstream string) (stri
 	}
 	return payload.Data.BizData.User.Email, payload.Data.BizData.User.Mobile, true, nil
 }
-
-var hHTTPClient = &http.Client{Timeout: 8 * time.Second}
 
 var hopByHopHeaders = map[string]bool{
 	"connection": true, "keep-alive": true, "proxy-authenticate": true,
@@ -433,6 +459,20 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		raw, err := io.ReadAll(io.LimitReader(upResp.Body, maxProxyBody))
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "html read failed"})
+			return
+		}
+		// Upstream WAF/rate-limit pages (e.g. 429 server: CW "Request Blocked")
+		// must not be shown as a broken login page: serve a same-origin recovery
+		// page with official-login link and token/cookie paste auto-import.
+		if isWafBlock(upResp.StatusCode, upResp.Header, raw) {
+			reason := fmt.Sprintf("HTTP %d", upResp.StatusCode)
+			if srv := upResp.Header.Get("Server"); srv != "" {
+				reason += " · server: " + srv
+			}
+			if ev := upResp.Header.Get("Block-Event-Id"); ev != "" {
+				reason += " · block: " + ev
+			}
+			renderFallbackHTML(w, upResp.StatusCode, reason)
 			return
 		}
 		patched := rewriteHTML(string(raw), h.upstream(), h.staticOrigin())

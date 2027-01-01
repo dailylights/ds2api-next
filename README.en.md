@@ -331,6 +331,8 @@ For the full environment variable list, see [docs/DEPLOY.en.md](docs/DEPLOY.en.m
 
 Aside from password login, the admin console now offers **Browser Login**: `/login` reverse-proxies the official DeepSeek sign-in page under this service's origin (with `/cd`, `/api/v0`, `/static` prefixed passthrough). Complete the normal sign-in in your browser — including SMS / captcha / WAF checks; your password never passes through this service. An injected helper reads `localStorage` and `document.cookie`, posts to `/login/capture`, and upserts the `token` + `cookies` into the shared account pool automatically. The capture endpoint enforces same-origin checks and optional upstream token verification (`DS2API_LOGIN_VERIFY=false` to disable) and never echoes the raw token.
 
+If the host IP is blocked by DeepSeek WAF (`429 server: CW` / `Request Blocked`), `/login` now renders a same-origin recovery page instead of the block page: open the official sign-in page in your browser and paste `Authorization: Bearer …`/`localStorage.userToken` (+ optional `Cookie`) into the auto-import form, or set `DS2API_LOGIN_PROXY=http://127.0.0.1:7890` for an outbound proxy. Password login on a new device/IP may hit `RISK_DEVICE_DETECTED`; errors now explicitly recommend browser login instead of changing the password.
+
 ## Authentication Modes
 
 For business endpoints (`/v1/*`, `/anthropic/*`, Gemini routes), DS2API supports two modes:

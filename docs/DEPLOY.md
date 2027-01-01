@@ -225,6 +225,8 @@ healthcheck:
 | `LOG_LEVEL` | `INFO` | 可选，日志级别。 |
 | `DS2API_CONFIG_JSON` | 原始 JSON 或 Base64 JSON | 可选，用于用环境变量初始化配置。 |
 | `DS2API_ENV_WRITEBACK` | `1` | 可选；当设置了 `DS2API_CONFIG_JSON` 且希望首次启动后写入 `/data/config.json` 时再启用。 |
+| `DS2API_LOGIN_PROXY` | 空 | 可选；`/login` 同源网页登录反代的出口代理（如 `http://127.0.0.1:7890`），用于绕过本机出口 IP 被上游 WAF 429 拦截。 |
+| `DS2API_LOGIN_VERIFY` | `true` | 可选；设为 `false` 可跳过捕获 token 后的上游 `/api/v0/users/me` 校验。 |
 
 7. 暴露 HTTP 端口 `5001`，健康检查路径可填 `/healthz`。
 8. 部署完成后访问 `/admin`，用 `DS2API_ADMIN_KEY` 登录，然后在管理台导入或编辑配置。首次空卷可以没有 `/data/config.json`，服务会先启动，第一次保存时自动创建该文件。

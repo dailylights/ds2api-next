@@ -43,11 +43,11 @@ func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) 
 	}
 	code := intFrom(resp["code"])
 	if code != 0 {
-		return "", fmt.Errorf("login failed: %v", resp["msg"])
+		return "", loginFailureError(resp["msg"])
 	}
 	data, _ := resp["data"].(map[string]any)
 	if intFrom(data["biz_code"]) != 0 {
-		return "", fmt.Errorf("login failed: %v", data["biz_msg"])
+		return "", loginFailureError(data["biz_msg"])
 	}
 	bizData, _ := data["biz_data"].(map[string]any)
 	user, _ := bizData["user"].(map[string]any)
@@ -65,6 +65,15 @@ func (c *Client) Login(ctx context.Context, acc config.Account) (string, error) 
 		return "", &dsprotocol.MutedError{Until: until}
 	}
 	return token, nil
+}
+
+// loginFailureError 对设备风控等常见登录拦截给出可操作指引，避免误导用户反复修改密码。
+func loginFailureError(msg any) error {
+	text := strings.TrimSpace(fmt.Sprintf("%v", msg))
+	if strings.Contains(strings.ToUpper(text), "RISK_DEVICE_DETECTED") {
+		return fmt.Errorf("login failed: RISK_DEVICE_DETECTED (new device/IP risk control): password login is unreliable here; use browser login /login to capture token + cookies, or change outbound IP — do not change your password")
+	}
+	return fmt.Errorf("login failed: %s", text)
 }
 
 // isMutedFlag 兼容 int(0/1) 与 bool 两种形态。
