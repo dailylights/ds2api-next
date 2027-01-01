@@ -107,6 +107,8 @@ func (h *Handler) client() *http.Client {
 func RegisterRoutes(r chi.Router, h *Handler) {
 	r.HandleFunc("/login", h.handleLogin)
 	r.HandleFunc("/login/*", h.handleLogin)
+	// DeepSeek 登录 SPA 会把地址栏推进 /sign_in；刷新该地址也需在同源下可用
+	r.HandleFunc("/sign_in", h.handleSignIn)
 	r.Get("/cd", h.handleCDRoot)
 	r.Get("/cd/", h.handleCDRoot)
 	r.HandleFunc("/cd/*", h.handleStatic)
@@ -159,6 +161,10 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		rest = "/"
 	}
 	h.proxy(w, r, h.upstream()+rest+r.URL.RawQuery, true)
+}
+
+func (h *Handler) handleSignIn(w http.ResponseWriter, r *http.Request) {
+	h.proxy(w, r, h.upstream()+"/sign_in"+r.URL.RawQuery, true)
 }
 
 func (h *Handler) handleStatic(w http.ResponseWriter, r *http.Request) {
