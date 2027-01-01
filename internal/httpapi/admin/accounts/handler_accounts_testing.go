@@ -116,6 +116,25 @@ func (h *Handler) testAccount(ctx context.Context, acc config.Account, model, me
 		}
 		_ = h.Store.UpdateAccountTestStatus(identifier, status)
 	}()
+	// 网页登录抓取的账号没有密码，无法走密码重登（必然失败并把账号标红）；
+	// 直接用现有登录态创建会话做校验，token 失效时引导重新网页登录抓取。
+	if strings.TrimSpace(acc.Password) == "" && strings.TrimSpace(acc.Token) != "" {
+		authCtx := &authn.RequestAuth{UseConfigToken: false, DeepSeekToken: acc.Token, AccountID: identifier, Account: acc}
+		proxyCtx := authn.WithAuth(ctx, authCtx)
+		if _, err := h.DS.CreateSession(proxyCtx, authCtx, 1); err != nil {
+			result["browser_login_only"] = true
+			result["message"] = "登录态校验失败（token 可能已过期或被风控）：请通过「网页登录」重新抓取登录态。原始错误：" + err.Error()
+			return result
+		}
+		if sessionStats, sessionErr := h.DS.GetSessionCountForToken(proxyCtx, acc.Token); sessionErr == nil && sessionStats != nil {
+			result["session_count"] = sessionStats.FirstPageCount
+		}
+		result["browser_login_only"] = true
+		result["success"] = true
+		result["response_time"] = int(time.Since(start).Milliseconds())
+		result["message"] = "登录态有效（该账号来自网页登录，无密码，不支持密码刷新）"
+		return result
+	}
 	token, err := h.DS.Login(ctx, acc)
 	if err != nil {
 		result["message"] = "登录失败: " + err.Error()

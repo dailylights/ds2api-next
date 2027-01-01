@@ -6,11 +6,21 @@
  * DS2API browser-login capture helper (original implementation, MITNC-1.0).
  * Injected only into the same-origin /login proxy page so that a completed
  * DeepSeek web login can be recovered automatically without copy/paste.
+ *
+ * The official DeepSeek front-end pre-writes an anonymous/guest token into
+ * localStorage before sign-in. Every candidate is therefore verified against
+ * /api/v0/users/me first; only a token that resolves to a real user is
+ * submitted, so the login dialog never closes on a guest session.
  */
 (function () {
   'use strict';
   var seenToken = '';
+  var failedToken = '';
+  var failedAt = 0;
+  var verifying = false;
+  var verifyAttempts = 0;
   var reportedEmpty = false;
+  var VERIFY_RETRY_MS = 15000;
 
   function isPlausibleToken(value) {
     if (typeof value !== 'string') return false;
@@ -124,12 +134,34 @@
   function notifyParent(identifier) {
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'ds2api-login-captured', identifier: identifier || '' }, window.location.origin);
+        window.parent.postMessage({ type: 'ds2api-login-captured', identifier: identifier || '', verified: true }, window.location.origin);
       }
     } catch (e) { /* ignore */ }
   }
 
-  function submit(credential) {
+  // Verify the candidate token resolves to a real signed-in user. Guest tokens
+  // (pre-written by the official front-end) fail this check and are skipped.
+  function verifyToken(token, onDone) {
+    fetch('/api/v0/users/me', {
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+    }).then(function (res) {
+      return res.json();
+    }).then(function (body) {
+      var code = body && typeof body.code === 'number' ? body.code : -1;
+      var data = body && body.data ? body.data : {};
+      var bizCode = typeof data.biz_code === 'number' ? data.biz_code : -1;
+      var user = data.biz_data && data.biz_data.user ? data.biz_data.user : null;
+      if (code === 0 && bizCode === 0 && user) {
+        onDone({ ok: true, email: user.email || '', mobile: user.mobile || '' });
+      } else {
+        onDone({ ok: false, reason: 'not signed in (code=' + code + ' biz=' + bizCode + ')' });
+      }
+    }).catch(function (err) {
+      onDone({ ok: null, reason: 'verify unreachable: ' + (err && err.message ? err.message : 'error') });
+    });
+  }
+
+  function submit(credential, verifiedIdentity) {
     var identity = findIdentity();
     var payload = {
       token: credential.token,
@@ -137,8 +169,8 @@
       device_id: findDeviceId(),
       user_agent: navigator.userAgent || '',
       name: '网页登录',
-      email: identity.email,
-      mobile: identity.mobile
+      email: (verifiedIdentity && verifiedIdentity.email) || identity.email,
+      mobile: (verifiedIdentity && verifiedIdentity.mobile) || identity.mobile
     };
     fetch('/login/capture', {
       method: 'POST',
@@ -152,10 +184,17 @@
         notifyParent(body.identifier);
       } else {
         document.title = '登录态捕获失败：' + ((body && (body.detail || body.error)) || '未知错误');
+        seenToken = '';
       }
     }).catch(function () {
       document.title = '登录态捕获失败：无法连接捕获接口';
+      seenToken = '';
     });
+  }
+
+  function setWaiting(reason) {
+    if (reason) document.title = '等待 DeepSeek 登录完成…（' + reason + '）';
+    else document.title = '等待 DeepSeek 登录完成…';
   }
 
   setInterval(function () {
@@ -163,6 +202,7 @@
     if (!credential) {
       if (!reportedEmpty) {
         reportedEmpty = true;
+        setWaiting('');
         fetch('/login/debug', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -171,8 +211,43 @@
       }
       return;
     }
-    if (credential.token === seenToken) return;
+    if (credential.token === seenToken || verifying) return;
+    // A token that already failed verification is not retried until it changes
+    // (or the retry backoff elapses, in case the sign-in just finished).
+    if (credential.token === failedToken && Date.now() - failedAt < VERIFY_RETRY_MS) return;
+    verifying = true;
     seenToken = credential.token;
-    submit(credential);
+    verifyAttempts = 0;
+    setWaiting('校验登录态中');
+    var attempt = function () {
+      verifyToken(credential.token, function (result) {
+        if (result.ok === true) {
+          verifying = false;
+          submit(credential, { email: result.email, mobile: result.mobile });
+          return;
+        }
+        if (result.ok === false) {
+          // Definitely not signed in (guest token): wait for the real login.
+          verifying = false;
+          failedToken = credential.token;
+          failedAt = Date.now();
+          seenToken = '';
+          setWaiting('当前为未登录状态');
+          return;
+        }
+        // Network hiccup: retry the same token a few times before giving up.
+        verifyAttempts += 1;
+        if (verifyAttempts <= 3) {
+          setTimeout(attempt, 3000);
+          return;
+        }
+        verifying = false;
+        failedToken = credential.token;
+        failedAt = Date.now();
+        seenToken = '';
+        setWaiting('校验暂不可用，稍后自动重试');
+      });
+    };
+    attempt();
   }, 1200);
 })();

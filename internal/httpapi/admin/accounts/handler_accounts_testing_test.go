@@ -24,6 +24,7 @@ type testingDSMock struct {
 	deleteAllSessionsCalls     int
 	deleteAllSessionsError     error
 	deleteAllSessionsErrorOnce bool
+	createSessionError         error
 }
 
 func (m *testingDSMock) Login(_ context.Context, _ config.Account) (string, error) {
@@ -33,6 +34,9 @@ func (m *testingDSMock) Login(_ context.Context, _ config.Account) (string, erro
 
 func (m *testingDSMock) CreateSession(_ context.Context, _ *auth.RequestAuth, _ int) (string, error) {
 	m.createSessionCalls++
+	if m.createSessionError != nil {
+		return "", m.createSessionError
+	}
 	return "session-id", nil
 }
 
@@ -207,5 +211,73 @@ func TestTestAccount_MessageModeUsesVisionModelTypeForVisionModel(t *testing.T) 
 	}
 	if got := ds.payload["model_type"]; got != "vision" {
 		t.Fatalf("expected model_type vision, got %#v", got)
+	}
+}
+
+func TestTestAccount_PasswordlessBrowserLoginAccountSkipsPasswordRelogin(t *testing.T) {
+	// DS2API_CONFIG_JSON 出于安全会剥离 token，因此用 store.Update 注入网页登录抓取的账号
+	t.Setenv("DS2API_CONFIG_JSON", `{"accounts":[]}`)
+	store := config.LoadStore()
+	_ = store.Update(func(c *config.Config) error {
+		c.Accounts = append(c.Accounts, config.Account{Email: "captured@example.com", Token: "captured-token", Remark: "browser-login"})
+		return nil
+	})
+	ds := &testingDSMock{}
+	h := &Handler{Store: store, DS: ds}
+	acc, ok := store.FindAccount("captured@example.com")
+	if !ok {
+		t.Fatal("expected captured account")
+	}
+
+	result := h.testAccount(context.Background(), acc, "deepseek-v4-flash", "")
+
+	if ok, _ := result["success"].(bool); !ok {
+		t.Fatalf("expected token-only validation success, got %#v", result)
+	}
+	if browserOnly, _ := result["browser_login_only"].(bool); !browserOnly {
+		t.Fatalf("expected browser_login_only flag, got %#v", result)
+	}
+	msg, _ := result["message"].(string)
+	if !strings.Contains(msg, "不支持密码刷新") {
+		t.Fatalf("expected passwordless guidance message, got %q", msg)
+	}
+	if ds.loginCalls != 0 {
+		t.Fatalf("passwordless account must not trigger password login, got %d calls", ds.loginCalls)
+	}
+	if ds.createSessionCalls != 1 {
+		t.Fatalf("expected exactly one CreateSession validation, got %d", ds.createSessionCalls)
+	}
+	stored, _ := store.FindAccount("captured@example.com")
+	if stored.Token != "captured-token" {
+		t.Fatalf("existing token must stay untouched, got %q", stored.Token)
+	}
+}
+
+func TestTestAccount_PasswordlessExpiredTokenGuidesBrowserLogin(t *testing.T) {
+	t.Setenv("DS2API_CONFIG_JSON", `{"accounts":[]}`)
+	store := config.LoadStore()
+	_ = store.Update(func(c *config.Config) error {
+		c.Accounts = append(c.Accounts, config.Account{Email: "expired@example.com", Token: "expired-token", Remark: "browser-login"})
+		return nil
+	})
+	ds := &testingDSMock{createSessionError: errors.New("HTTP 401 token invalid")}
+	h := &Handler{Store: store, DS: ds}
+	acc, _ := store.FindAccount("expired@example.com")
+
+	result := h.testAccount(context.Background(), acc, "deepseek-v4-flash", "")
+
+	if ok, _ := result["success"].(bool); ok {
+		t.Fatalf("expected failure for expired token, got %#v", result)
+	}
+	msg, _ := result["message"].(string)
+	if !strings.Contains(msg, "重新抓取") || !strings.Contains(msg, "网页登录") {
+		t.Fatalf("expected browser-login guidance, got %q", msg)
+	}
+	if ds.loginCalls != 0 {
+		t.Fatalf("expired passwordless account must not trigger password login, got %d calls", ds.loginCalls)
+	}
+	stored, _ := store.FindAccount("expired@example.com")
+	if stored.Token != "expired-token" {
+		t.Fatalf("expired token must stay untouched, got %q", stored.Token)
 	}
 }

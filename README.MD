@@ -438,6 +438,8 @@ ds2api:
 #### 书签一键回传与多出口自动切换（v4.8.2）
 
 - **书签一键回传（零粘贴）**：降级页通过 `GET /login/capture-state` 签发一次性 `state`（10 分钟有效、用后即焚）并生成可拖拽/可保存的 bookmarklet。你在**自己的浏览器**（手机网络）打开官方 `https://chat.deepseek.com/sign_in` 正常完成登录（含短信/图形二次验证），再点一下书签，脚本自动读取浏览器存储中的 `token` 与 `document.cookie`，以 `POST /login/capture?state=...` 回传本机并写入账号池。一次性 `state` 是跨源授权凭证，旧的无 `state` 同源校验与跨源 403 行为保持不变。
+- **游客 token 防误抓（v4.8.3）**：DeepSeek 官方前端在未登录时也会向 `localStorage` 预写匿名 token；采集脚本现在对候选 token 先做同源 `/api/v0/users/me` 预校验，只有解析出真实用户（email/mobile）才提交入库，否则页面标题提示「当前为未登录状态」并继续等待，登录弹窗不会再闪退，账号池不会再混入无效 token。校验返回的用户身份优先于本地扫描结果。
+- **网页登录账号的「刷新 token」（v4.8.3）**：无密码账号不再尝试密码重登（必然失败并把账号标红），而是直接用现有登录态创建会话校验；token 失效时提示「请通过网页登录重新抓取」且不破坏已存的 token。对话侧 invalid token 文案同步补充 re-capture 指引。
 - **多出口自动故障切换**：`DS2API_LOGIN_PROXY` 支持逗号/分号分隔多个代理（如 `http://127.0.0.1:7890,http://127.0.0.1:7891`），末尾隐含直连兜底。`/login` 检测到 `429` / `server: CW` / `Request Blocked` 时自动切换下一个出口并重试；被拦出口进入冷却（`DS2API_LOGIN_PROXY_COOLDOWN` 秒，默认 300），全部出口被拦才展示降级引导页。
 - **出口诊断与登录态过期检测**：`GET /login/diagnose` 探测当前出口并返回状态（被拦时自动切换）；`GET /login/tokens/check` 低频检查已启用账号的 token 有效性并列出过期账号，原生面板「账号」页提供按钮与过期提醒。
 
