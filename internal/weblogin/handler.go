@@ -155,6 +155,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 				"tokens_check_path": "/login/tokens/check",
 				"account_count":     len(h.Store.Snapshot().Accounts),
 				"egress":            h.Egress.status(),
+				"direct_base":       strings.TrimSpace(r.Header.Get("X-Ds2api-Direct-Base")),
 			})
 			return
 		}
