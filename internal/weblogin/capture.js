@@ -151,7 +151,8 @@
       var data = body && body.data ? body.data : {};
       var bizCode = typeof data.biz_code === 'number' ? data.biz_code : -1;
       var user = data.biz_data && data.biz_data.user ? data.biz_data.user : null;
-      if (code === 0 && bizCode === 0 && user) {
+      var hasUser = user && (user.email || user.mobile || user.id || user.username || user.name);
+      if (code === 0 && bizCode === 0 && hasUser) {
         onDone({ ok: true, email: user.email || '', mobile: user.mobile || '' });
       } else {
         onDone({ ok: false, reason: 'not signed in (code=' + code + ' biz=' + bizCode + ')' });
@@ -220,9 +221,19 @@
     verifyAttempts = 0;
     setWaiting('校验登录态中');
     var attempt = function () {
+      // 重新读取当前 token：若 localStorage 已换成新 token（或被清除），放弃本次校验，
+      // 避免把旧 token 的重试结果错误地提交（跨 token 竞态）。
+      var current = findCredential();
+      if (!current || current.token !== credential.token) {
+        verifying = false;
+        seenToken = '';
+        return;
+      }
       verifyToken(credential.token, function (result) {
         if (result.ok === true) {
           verifying = false;
+          var latest = findCredential();
+          if (!latest || latest.token !== credential.token) { seenToken = ''; return; }
           submit(credential, { email: result.email, mobile: result.mobile });
           return;
         }

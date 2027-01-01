@@ -331,7 +331,13 @@ func (h *Handler) handleCapture(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Pool.Reset()
 	config.Logger.Info("[weblogin] captured credentials", "identifier", identifier, "verified", verified, "has_cookies", newAcc.Cookies != "")
-	writeJSON(w, http.StatusOK, map[string]any{"success": true, "identifier": identifier, "verified": verified, "has_cookies": newAcc.Cookies != ""})
+	respBody := map[string]any{"success": true, "identifier": identifier, "verified": verified, "has_cookies": newAcc.Cookies != ""}
+	if !verified && !strings.EqualFold(strings.TrimSpace(os.Getenv("DS2API_LOGIN_VERIFY")), "false") {
+		// 校验通道不可用（常见于服务器出口被 WAF 限流）：token 已入库但真伪未知，
+		// 提示用户对话若报 token invalid 需重新网页登录抓取。
+		respBody["warning"] = "未能在线校验登录态（出口受限），已入库；若对话报 token invalid，请重新网页登录抓取"
+	}
+	writeJSON(w, http.StatusOK, respBody)
 }
 
 func isPlausibleToken(s string) bool {
