@@ -431,9 +431,15 @@ ds2api:
 
 1. 一键在新窗口打开官方 `https://chat.deepseek.com/sign_in`，用你自己的网络按正常流程登录（含二次验证）；
 2. 把 `Authorization: Bearer …` / `localStorage.userToken` 与可选 `Cookie` 粘贴到降级页，点「自动解析并导入账号」，后端自动解析并写入同一账号池；
-3. 也可设置 `DS2API_LOGIN_PROXY=http://127.0.0.1:7890` 让 `/login` 反代走可用出口代理，或换网络后重试。
+3. 也可设置 `DS2API_LOGIN_PROXY=http://127.0.0.1:7890`（支持多个代理逗号分隔自动切换）让 `/login` 反代走可用出口代理，或换网络后重试。
 
 此外，托管账号密码直登在新设备/新 IP 上可能触发 `RISK_DEVICE_DETECTED` 风控；登录错误现会明确提示改用网页登录抓取 token，而不是误导用户改密码。
+
+#### 书签一键回传与多出口自动切换（v4.8.2）
+
+- **书签一键回传（零粘贴）**：降级页通过 `GET /login/capture-state` 签发一次性 `state`（10 分钟有效、用后即焚）并生成可拖拽/可保存的 bookmarklet。你在**自己的浏览器**（手机网络）打开官方 `https://chat.deepseek.com/sign_in` 正常完成登录（含短信/图形二次验证），再点一下书签，脚本自动读取浏览器存储中的 `token` 与 `document.cookie`，以 `POST /login/capture?state=...` 回传本机并写入账号池。一次性 `state` 是跨源授权凭证，旧的无 `state` 同源校验与跨源 403 行为保持不变。
+- **多出口自动故障切换**：`DS2API_LOGIN_PROXY` 支持逗号/分号分隔多个代理（如 `http://127.0.0.1:7890,http://127.0.0.1:7891`），末尾隐含直连兜底。`/login` 检测到 `429` / `server: CW` / `Request Blocked` 时自动切换下一个出口并重试；被拦出口进入冷却（`DS2API_LOGIN_PROXY_COOLDOWN` 秒，默认 300），全部出口被拦才展示降级引导页。
+- **出口诊断与登录态过期检测**：`GET /login/diagnose` 探测当前出口并返回状态（被拦时自动切换）；`GET /login/tokens/check` 低频检查已启用账号的 token 有效性并列出过期账号，原生面板「账号」页提供按钮与过期提醒。
 
 ## 鉴权模式
 

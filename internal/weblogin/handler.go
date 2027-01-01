@@ -18,11 +18,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -48,6 +48,12 @@ type Handler struct {
 	Upstream     string // injectable for tests; defaults to DefaultUpstreamOrigin
 	StaticOrigin string // injectable for tests; defaults to DefaultStaticOrigin
 	Client       *http.Client
+	Egress       *egress // optional multi-exit proxy rotator; nil means direct only
+	States       *stateStore
+	diagMu       sync.Mutex
+	diagCache    cachedResult
+	tokMu        sync.Mutex
+	tokCache     cachedResult
 	// Verifier optionally validates a captured token against upstream. If nil,
 	// a default lightweight check against /api/v0/users/me is used.
 	Verifier func(ctx context.Context, token, cookies, upstream string) (email, mobile string, verified bool, err error)
@@ -59,25 +65,8 @@ func NewHandler(store *config.Store, pool *account.Pool) *Handler {
 		Pool:         pool,
 		Upstream:     DefaultUpstreamOrigin,
 		StaticOrigin: DefaultStaticOrigin,
-	}
-	// Optional outbound proxy for the login reverse-proxy (e.g. when the host's
-	// direct IP is blocked by DeepSeek WAF): DS2API_LOGIN_PROXY=http://127.0.0.1:7890
-	if raw := strings.TrimSpace(os.Getenv("DS2API_LOGIN_PROXY")); raw != "" {
-		if u, err := url.Parse(raw); err == nil && u.Host != "" {
-			h.Client = &http.Client{
-				Timeout: 25 * time.Second,
-				Transport: &http.Transport{
-					Proxy: http.ProxyURL(u),
-					DialContext: (&net.Dialer{
-						Timeout:   10 * time.Second,
-						KeepAlive: 30 * time.Second,
-					}).DialContext,
-				},
-			}
-			config.Logger.Info("[weblogin] outbound proxy enabled", "proxy_host", u.Host)
-		} else {
-			config.Logger.Warn("[weblogin] invalid DS2API_LOGIN_PROXY, ignored")
-		}
+		Egress:       newEgress(os.Getenv("DS2API_LOGIN_PROXY")),
+		States:       newStateStore(),
 	}
 	return h
 }
@@ -100,12 +89,18 @@ func (h *Handler) client() *http.Client {
 	if h.Client != nil {
 		return h.Client
 	}
-	return &http.Client{Timeout: 25 * time.Second}
+	if h.Egress != nil {
+		return h.Egress.client()
+	}
+	return directClient()
 }
 
 // RegisterRoutes mounts the same-origin browser login surface.
 func RegisterRoutes(r chi.Router, h *Handler) {
 	r.HandleFunc("/login", h.handleLogin)
+	r.Get("/login/capture-state", h.handleCaptureState)
+	r.Get("/login/diagnose", h.handleDiagnose)
+	r.Get("/login/tokens/check", h.handleTokensCheck)
 	r.HandleFunc("/login/*", h.handleLogin)
 	// DeepSeek 登录 SPA 会把地址栏推进 /sign_in；刷新该地址也需在同源下可用
 	r.HandleFunc("/sign_in", h.handleSignIn)
@@ -132,12 +127,13 @@ type captureRequest struct {
 	Name      string `json:"name"`
 	Email     string `json:"email"`
 	Mobile    string `json:"mobile"`
+	State     string `json:"state"`
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/login/capture":
-		if r.Method != http.MethodPost {
+		if r.Method != http.MethodPost && r.Method != http.MethodOptions {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "POST required"})
 			return
 		}
@@ -151,7 +147,15 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/login/status":
 		if r.Method == http.MethodGet {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "capture_path": "/login/capture", "account_count": len(h.Store.Snapshot().Accounts)})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":                true,
+				"capture_path":      "/login/capture",
+				"state_path":        "/login/capture-state",
+				"diagnose_path":     "/login/diagnose",
+				"tokens_check_path": "/login/tokens/check",
+				"account_count":     len(h.Store.Snapshot().Accounts),
+				"egress":            h.Egress.status(),
+			})
 			return
 		}
 	}
@@ -180,9 +184,26 @@ func (h *Handler) handleUpstreamPassthrough(w http.ResponseWriter, r *http.Reque
 	h.proxy(w, r, h.upstream()+r.URL.RequestURI(), false)
 }
 
+func allowBookmarkletCORS(w http.ResponseWriter, r *http.Request) {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Max-Age", "600")
+}
+
 func (h *Handler) handleCapture(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) {
-		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "cross-origin capture rejected"})
+	queryState := strings.TrimSpace(r.URL.Query().Get("state"))
+	if r.Method == http.MethodOptions {
+		if h.States.exists(queryState) {
+			allowBookmarkletCORS(w, r)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "POST required"})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -193,6 +214,21 @@ func (h *Handler) handleCapture(w http.ResponseWriter, r *http.Request) {
 	var req captureRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid json"})
+		return
+	}
+	state := queryState
+	if state == "" {
+		state = strings.TrimSpace(req.State)
+	}
+	if state != "" {
+		// Single-use state authorizes cross-origin bookmarklet capture.
+		if !h.States.consume(state) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "capture state expired or already used"})
+			return
+		}
+		allowBookmarkletCORS(w, r)
+	} else if !sameOrigin(r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "cross-origin capture rejected"})
 		return
 	}
 	req.Token = strings.TrimSpace(req.Token)
@@ -387,6 +423,31 @@ var hopByHopHeaders = map[string]bool{
 	"set-cookie": true,
 }
 
+func wafReason(status int, headers http.Header, body []byte) string {
+	if !isWafBlock(status, headers, body) {
+		return ""
+	}
+	reason := fmt.Sprintf("HTTP %d", status)
+	if srv := headers.Get("Server"); srv != "" {
+		reason += " · server: " + srv
+	}
+	if ev := headers.Get("Block-Event-Id"); ev != "" {
+		reason += " · block: " + ev
+	}
+	return reason
+}
+
+func (h *Handler) renderFallback(w http.ResponseWriter, reason string) {
+	state := ""
+	if h.States != nil {
+		state = h.States.issue()
+	}
+	renderFallbackHTML(w, reason, state, bookmarkletScript)
+}
+
+// proxy forwards a request upstream. If the active outbound egress hits a WAF
+// block (or network error), it switches to the next configured egress and
+// retries before falling back to the same-origin recovery page.
 func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, injectHTML bool) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
@@ -397,19 +458,43 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid target"})
 		return
 	}
+	attempts := 1
+	if h.Client == nil && h.Egress != nil {
+		attempts = len(h.Egress.targets)
+		if attempts > 6 {
+			attempts = 6
+		}
+	}
+	var lastReason string
+	for i := 0; i < attempts; i++ {
+		lastReason = h.proxyOnce(w, r, parsed, injectHTML)
+		if lastReason == "" {
+			return
+		}
+		if i+1 < attempts && h.Egress.onWafBlock() {
+			continue
+		}
+		break
+	}
+	h.renderFallback(w, lastReason)
+}
+
+// proxyOnce writes a full upstream response, or returns a non-empty reason when
+// the egress was blocked/unreachable and no bytes have been written to w yet.
+func (h *Handler) proxyOnce(w http.ResponseWriter, r *http.Request, parsed *url.URL, injectHTML bool) string {
 	var body io.Reader
 	if r.Method == http.MethodPost {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxProxyBody))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "body read failed"})
-			return
+			return ""
 		}
 		body = bytes.NewReader(raw)
 	}
 	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, parsed.String(), body)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": err.Error()})
-		return
+		return ""
 	}
 	for k, values := range r.Header {
 		lower := strings.ToLower(k)
@@ -435,10 +520,23 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 
 	upResp, err := h.client().Do(upReq)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "upstream unreachable"})
-		return
+		return "upstream unreachable · " + err.Error()
 	}
 	defer upResp.Body.Close()
+
+	ct := strings.ToLower(upResp.Header.Get("Content-Type"))
+	wantHTML := injectHTML && r.Method == http.MethodGet && strings.Contains(ct, "text/html")
+	var raw []byte
+	if wantHTML || upResp.StatusCode == http.StatusTooManyRequests || upResp.StatusCode == http.StatusForbidden || upResp.StatusCode == http.StatusServiceUnavailable {
+		raw, err = io.ReadAll(io.LimitReader(upResp.Body, maxProxyBody))
+		if err != nil {
+			return "upstream read failed · " + err.Error()
+		}
+		if reason := wafReason(upResp.StatusCode, upResp.Header, raw); reason != "" {
+			return reason
+		}
+	}
+	h.Egress.onSuccess()
 
 	for k, values := range upResp.Header {
 		lower := strings.ToLower(k)
@@ -460,27 +558,7 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		}
 	}
 
-	ct := strings.ToLower(upResp.Header.Get("Content-Type"))
-	if injectHTML && r.Method == http.MethodGet && strings.Contains(ct, "text/html") {
-		raw, err := io.ReadAll(io.LimitReader(upResp.Body, maxProxyBody))
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "html read failed"})
-			return
-		}
-		// Upstream WAF/rate-limit pages (e.g. 429 server: CW "Request Blocked")
-		// must not be shown as a broken login page: serve a same-origin recovery
-		// page with official-login link and token/cookie paste auto-import.
-		if isWafBlock(upResp.StatusCode, upResp.Header, raw) {
-			reason := fmt.Sprintf("HTTP %d", upResp.StatusCode)
-			if srv := upResp.Header.Get("Server"); srv != "" {
-				reason += " · server: " + srv
-			}
-			if ev := upResp.Header.Get("Block-Event-Id"); ev != "" {
-				reason += " · block: " + ev
-			}
-			renderFallbackHTML(w, upResp.StatusCode, reason)
-			return
-		}
+	if wantHTML {
 		patched := rewriteHTML(string(raw), h.upstream(), h.staticOrigin())
 		buf := []byte(patched)
 		w.Header().Set("Content-Type", upResp.Header.Get("Content-Type"))
@@ -489,13 +567,18 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(buf)
 		}
-		return
+		return ""
 	}
 
 	w.WriteHeader(upResp.StatusCode)
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, io.LimitReader(upResp.Body, maxProxyBody))
+		if raw != nil {
+			_, _ = w.Write(raw)
+		} else {
+			_, _ = io.Copy(w, io.LimitReader(upResp.Body, maxProxyBody))
+		}
 	}
+	return ""
 }
 
 // rewriteHTML redirects upstream absolute asset references to this origin and
