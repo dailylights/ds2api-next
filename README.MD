@@ -438,6 +438,8 @@ ds2api:
 #### 书签一键回传与多出口自动切换（v4.8.2）
 
 - **书签一键回传（零粘贴）**：降级页通过 `GET /login/capture-state` 签发一次性 `state`（10 分钟有效、用后即焚）并生成可拖拽/可保存的 bookmarklet。你在**自己的浏览器**（手机网络）打开官方 `https://chat.deepseek.com/sign_in` 正常完成登录（含短信/图形二次验证），再点一下书签，脚本自动读取浏览器存储中的 `token` 与 `document.cookie`，以 `POST /login/capture?state=...` 回传本机并写入账号池。一次性 `state` 是跨源授权凭证，旧的无 `state` 同源校验与跨源 403 行为保持不变。
+- **登录页「网络异常」修复（v4.8.4）**：官方前端在游客态会把 `__appKit_userInfo` 保持为 `{id:null}`，采集脚本据此做本地身份门控——未登录时**零 `/api/v0/users/me` 预校验请求**，不再与登录流程争抢出口或触发 WAF 限流；只有官方写入真实用户信息后才在线校验一次，且 WAF 429 走 60 秒长退避
+- **API 阻断透明化（v4.8.4）**：`/api/v0/*` 遭 WAF 拦截时返回 HTTP 429 JSON（带 `egress_blocked` 与 `X-Ds2api-Egress-Blocked`），不再把降级 HTML 伪装成 HTTP 200 喂给官方前端 XHR（此前只会弹出「网络异常，请检查你的网络状况」）；`/login/diagnose` 同时探测登录页 HTML 与登录 API 出口；新增 `/login/fallback` 强制书签回传引导页
 - **游客 token 防误抓（v4.8.3）**：DeepSeek 官方前端在未登录时也会向 `localStorage` 预写匿名 token；采集脚本现在对候选 token 先做同源 `/api/v0/users/me` 预校验，只有解析出真实用户（email/mobile）才提交入库，否则页面标题提示「当前为未登录状态」并继续等待，登录弹窗不会再闪退，账号池不会再混入无效 token。校验返回的用户身份优先于本地扫描结果。
 - **网页登录账号的「刷新 token」（v4.8.3）**：无密码账号不再尝试密码重登（必然失败并把账号标红），而是直接用现有登录态创建会话校验；token 失效时提示「请通过网页登录重新抓取」且不破坏已存的 token。对话侧 invalid token 文案同步补充 re-capture 指引。
 - **多出口自动故障切换**：`DS2API_LOGIN_PROXY` 支持逗号/分号分隔多个代理（如 `http://127.0.0.1:7890,http://127.0.0.1:7891`），末尾隐含直连兜底。`/login` 检测到 `429` / `server: CW` / `Request Blocked` 时自动切换下一个出口并重试；被拦出口进入冷却（`DS2API_LOGIN_PROXY_COOLDOWN` 秒，默认 300），全部出口被拦才展示降级引导页。

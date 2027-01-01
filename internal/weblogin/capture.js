@@ -20,7 +20,7 @@
   var verifying = false;
   var verifyAttempts = 0;
   var reportedEmpty = false;
-  var VERIFY_RETRY_MS = 15000;
+  var VERIFY_RETRY_MS = 60000;
 
   function isPlausibleToken(value) {
     if (typeof value !== 'string') return false;
@@ -139,14 +139,41 @@
     } catch (e) { /* ignore */ }
   }
 
+  // 官方 app-kit 登录后会在 __appKit_userInfo 写入 {id: ...}；
+  // 游客态只有 {id:null}。据此门控，游客态完全不发 /api/v0/users/me，
+  // 避免预校验请求与登录流程争抢出口、触发上游 WAF 限流导致登录页报「网络异常」。
+  function hasRealUserIdentity() {
+    try {
+      var raw = window.localStorage.getItem('__appKit_userInfo');
+      if (raw) {
+        var info = JSON.parse(raw);
+        if (info && typeof info === 'object') {
+          if (info.id != null && info.id !== '' && info.id !== 'null') return true;
+          if (info.userId != null && info.userId !== '') return true;
+          if (info.user_id != null && info.user_id !== '') return true;
+          if (info.email || info.mobile) return true;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    var identity = findIdentity();
+    return !!(identity.email || identity.mobile);
+  }
+
   // Verify the candidate token resolves to a real signed-in user. Guest tokens
   // (pre-written by the official front-end) fail this check and are skipped.
   function verifyToken(token, onDone) {
     fetch('/api/v0/users/me', {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
     }).then(function (res) {
-      return res.json();
-    }).then(function (body) {
+      return res.json().then(function (body) { return { status: res.status, body: body }; });
+    }).then(function (out) {
+      var body = out.body;
+      if (out.status === 429 || out.status === 403 || out.status === 503 || (body && body.egress_blocked)) {
+        // WAF/rate-limit on the shared egress is not an auth failure: back off
+        // instead of misreporting "not signed in" or hammering the exit.
+        onDone({ ok: null, reason: 'egress blocked (HTTP ' + out.status + ')' });
+        return;
+      }
       var code = body && typeof body.code === 'number' ? body.code : -1;
       var data = body && body.data ? body.data : {};
       var bizCode = typeof data.biz_code === 'number' ? data.biz_code : -1;
@@ -212,6 +239,13 @@
       }
       return;
     }
+    if (!hasRealUserIdentity()) {
+      // 游客 token 阶段：零上游请求，等官方登录流程写入真实用户信息后再校验。
+      failedToken = '';
+      seenToken = '';
+      setWaiting('当前为未登录状态');
+      return;
+    }
     if (credential.token === seenToken || verifying) return;
     // A token that already failed verification is not retried until it changes
     // (or the retry backoff elapses, in case the sign-in just finished).
@@ -246,10 +280,10 @@
           setWaiting('当前为未登录状态');
           return;
         }
-        // Network hiccup: retry the same token a few times before giving up.
+        // Egress/WAF or network hiccup: retry sparingly, then back off.
         verifyAttempts += 1;
-        if (verifyAttempts <= 3) {
-          setTimeout(attempt, 3000);
+        if (verifyAttempts <= 2) {
+          setTimeout(attempt, 5000);
           return;
         }
         verifying = false;

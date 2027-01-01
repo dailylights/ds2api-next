@@ -5,6 +5,8 @@ package weblogin
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -45,51 +47,93 @@ func (h *Handler) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) probeEgress(ctx context.Context) map[string]any {
-	status, reason := 0, ""
+	status, apiStatus, reason := 0, 0, ""
 	for attempt := 0; attempt < 2; attempt++ {
-		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.upstream()+"/login", nil)
-		if err != nil {
-			cancel()
-			reason = err.Error()
-			break
-		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-		req.Header.Set("Accept", "text/html,application/xhtml+xml")
-		resp, err := h.client().Do(req)
-		if err != nil {
-			cancel()
-			reason = "upstream unreachable: " + err.Error()
-			if h.Egress.onWafBlock() {
-				continue
-			}
-			break
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
-		resp.Body.Close()
-		cancel()
-		status = resp.StatusCode
-		reason = wafReason(resp.StatusCode, resp.Header, raw)
+		// 登录页 HTML 主文档与登录 API 可能被区别限流：两者都要探测，
+		// 否则会出现「页面能打开、一点登录就网络异常」的假可用状态。
+		status, reason = h.probeHTML(ctx)
 		if reason == "" {
-			if status < 400 {
-				h.Egress.onSuccess()
-				reason = "ok"
-			} else {
-				reason = "unexpected upstream status"
-			}
+			apiStatus, reason = h.probeAPI(ctx)
+		}
+		if reason == "" {
+			h.Egress.onSuccess()
 			break
 		}
-		// Current egress is WAF-blocked: switch and retry once immediately.
 		if !h.Egress.onWafBlock() {
 			break
 		}
 	}
 	info := h.Egress.status()
-	info["ok"] = reason == "ok"
+	info["ok"] = reason == ""
 	info["upstream_status"] = status
+	info["api_status"] = apiStatus
 	info["reason"] = reason
 	info["checked_at"] = time.Now().UTC().Format(time.RFC3339)
 	return info
+}
+
+func (h *Handler) probeHTML(ctx context.Context) (int, string) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.upstream()+"/login", nil)
+	if err != nil {
+		return 0, err.Error()
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	resp, err := h.client().Do(req)
+	if err != nil {
+		return 0, "upstream unreachable: " + err.Error()
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	resp.Body.Close()
+	if reason := wafReason(resp.StatusCode, resp.Header, raw); reason != "" {
+		return resp.StatusCode, reason
+	}
+	if resp.StatusCode >= 400 {
+		return resp.StatusCode, "unexpected upstream status"
+	}
+	return resp.StatusCode, ""
+}
+
+func (h *Handler) probeAPI(ctx context.Context) (int, string) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.upstream()+"/api/v0/users/me", nil)
+	if err != nil {
+		return 0, err.Error()
+	}
+	req.Header.Set("Authorization", "Bearer invalid-diagnostic-token-00000000000000")
+	req.Header.Set("Accept", "application/json")
+	resp, err := h.client().Do(req)
+	if err != nil {
+		return 0, "api unreachable: " + err.Error()
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	resp.Body.Close()
+	if reason := wafReason(resp.StatusCode, resp.Header, raw); reason != "" {
+		return resp.StatusCode, reason
+	}
+	if resp.StatusCode >= 400 && !json.Valid(raw) {
+		return resp.StatusCode, fmt.Sprintf("API WAF block (HTTP %d)", resp.StatusCode)
+	}
+	if !json.Valid(raw) {
+		return resp.StatusCode, "API returned non-JSON response"
+	}
+	// 40003 / 401 是未登录时的正常鉴权拒绝，恰好说明 API 出口通畅。
+	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusUnauthorized {
+		var payload struct {
+			Code int `json:"code"`
+			Data struct {
+				BizCode int `json:"biz_code"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(raw, &payload)
+		if payload.Code != 40003 && payload.Data.BizCode != 40003 {
+			return resp.StatusCode, fmt.Sprintf("unexpected API status (HTTP %d)", resp.StatusCode)
+		}
+	}
+	return resp.StatusCode, ""
 }
 
 // handleTokensCheck validates stored enabled accounts against upstream and

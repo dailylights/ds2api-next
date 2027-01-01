@@ -99,6 +99,7 @@ func (h *Handler) client() *http.Client {
 func RegisterRoutes(r chi.Router, h *Handler) {
 	r.HandleFunc("/login", h.handleLogin)
 	r.Get("/login/capture-state", h.handleCaptureState)
+	r.Get("/login/fallback", h.handleLoginFallback)
 	r.Get("/login/diagnose", h.handleDiagnose)
 	r.Get("/login/tokens/check", h.handleTokensCheck)
 	r.HandleFunc("/login/*", h.handleLogin)
@@ -166,6 +167,13 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		rest = "/"
 	}
 	h.proxy(w, r, h.upstream()+rest+r.URL.RawQuery, true)
+}
+
+// handleLoginFallback forces the same-origin recovery page even when the
+// upstream HTML sign-in page itself is reachable but its API endpoints are
+// WAF-blocked (the official page then shows a generic "network error" toast).
+func (h *Handler) handleLoginFallback(w http.ResponseWriter, r *http.Request) {
+	h.renderFallback(w, r, "官方登录 API 出口受限（HTTP 429 / WAF）")
 }
 
 func (h *Handler) handleSignIn(w http.ResponseWriter, r *http.Request) {
@@ -487,6 +495,20 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		}
 		break
 	}
+	// 官方登录页的 /api/v0/* XHR 不能拿 HTML 降级页（会导致前端 JSON 解析失败，
+	// 只弹出「网络异常，请检查你的网络状况」）。返回明确 429 JSON 并标记出口受限，
+	// 前端与诊断可据此引导用户换出口或走书签回传。
+	if strings.HasPrefix(r.URL.Path, "/api/v0") {
+		w.Header().Set("X-Ds2api-Egress-Blocked", "1")
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"code":            http.StatusTooManyRequests,
+			"msg":             "upstream WAF blocked",
+			"detail":          "上游出口受限，请配置 DS2API_LOGIN_PROXY 更换出口，或使用书签一键回传",
+			"egress_blocked":  true,
+			"reason":          lastReason,
+		})
+		return
+	}
 	h.renderFallback(w, r, lastReason)
 }
 
@@ -537,14 +559,20 @@ func (h *Handler) proxyOnce(w http.ResponseWriter, r *http.Request, parsed *url.
 
 	ct := strings.ToLower(upResp.Header.Get("Content-Type"))
 	wantHTML := injectHTML && r.Method == http.MethodGet && strings.Contains(ct, "text/html")
+	isAPI := strings.HasPrefix(r.URL.Path, "/api/v0")
 	var raw []byte
-	if wantHTML || upResp.StatusCode == http.StatusTooManyRequests || upResp.StatusCode == http.StatusForbidden || upResp.StatusCode == http.StatusServiceUnavailable {
+	if wantHTML || isAPI || upResp.StatusCode == http.StatusTooManyRequests || upResp.StatusCode == http.StatusForbidden || upResp.StatusCode == http.StatusServiceUnavailable {
 		raw, err = io.ReadAll(io.LimitReader(upResp.Body, maxProxyBody))
 		if err != nil {
 			return "upstream read failed · " + err.Error()
 		}
 		if reason := wafReason(upResp.StatusCode, upResp.Header, raw); reason != "" {
 			return reason
+		}
+		// 上游偶尔以 HTTP 200 返回 WAF 拦截 HTML；API 请求收到非 JSON 一律视为阻断，
+		// 触发出口切换，避免前端解析 HTML 失败后只显示「网络异常」。
+		if isAPI && !strings.Contains(ct, "text/event-stream") && !json.Valid(raw) {
+			return "upstream non-JSON response (HTTP " + fmt.Sprint(upResp.StatusCode) + ")"
 		}
 	}
 	h.Egress.onSuccess()

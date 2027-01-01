@@ -166,9 +166,21 @@ func TestDiagnoseAndTokensCheck(t *testing.T) {
 	h, r := newAutomationHandler(t)
 	wafHeaders := http.Header{"Server": []string{"CW"}}
 	okHeaders := http.Header{"Content-Type": []string{"text/html"}}
+	healthyAPI := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := "<html>ok</html>"
+		if strings.Contains(r.URL.Path, "/api/v0/") {
+			body = `{"code":40003,"msg":"","data":{"biz_code":40003,"biz_msg":"invalid token"}}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     okHeaders.Clone(),
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
 	e := &egress{
 		targets:  []*url.URL{nil, nil},
-		clients:  []*http.Client{staticClient(http.StatusTooManyRequests, wafHeaders, "Request Blocked"), staticClient(http.StatusOK, okHeaders, "<html>ok</html>")},
+		clients:  []*http.Client{staticClient(http.StatusTooManyRequests, wafHeaders, "Request Blocked"), healthyAPI},
 		blocked:  make(map[int]time.Time),
 		cooldown: time.Minute,
 	}
@@ -244,5 +256,43 @@ func TestFallbackPageUsesInjectedDirectBase(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"http://127.0.0.1:22218"`) {
 		t.Fatalf("fallback page missing injected direct base: %s", rec.Body.String()[:min(300, rec.Body.Len())])
+	}
+}
+
+func TestAPIBlockedReturns429JSONInsteadOfFallbackHTML(t *testing.T) {
+	h, r := newAutomationHandler(t)
+	wafHeaders := http.Header{"Server": []string{"CW"}, "Content-Type": []string{"text/html"}}
+	e := &egress{
+		targets:  []*url.URL{nil},
+		clients:  []*http.Client{staticClient(http.StatusTooManyRequests, wafHeaders, "<html><title>Error - Request Blocked</title></html>")},
+		blocked:  make(map[int]time.Time),
+		cooldown: time.Minute,
+	}
+	h.Egress = e
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v0/users/me", nil))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("API block should return 429 JSON, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-Ds2api-Egress-Blocked") != "1" {
+		t.Fatal("missing egress-blocked header")
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("API block must be JSON, got %q", rec.Body.String())
+	}
+	if blocked, _ := body["egress_blocked"].(bool); !blocked {
+		t.Fatalf("missing egress_blocked flag: %#v", body)
+	}
+}
+
+func TestLoginFallbackRouteRendersRecoveryPage(t *testing.T) {
+	h, r := newAutomationHandler(t)
+	_ = h
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login/fallback", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "自动降级引导") {
+		t.Fatalf("expected forced fallback page, got %d", rec.Code)
 	}
 }
