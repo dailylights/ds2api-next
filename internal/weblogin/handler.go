@@ -437,12 +437,16 @@ func wafReason(status int, headers http.Header, body []byte) string {
 	return reason
 }
 
-func (h *Handler) renderFallback(w http.ResponseWriter, reason string) {
+func (h *Handler) renderFallback(w http.ResponseWriter, r *http.Request, reason string) {
 	state := ""
 	if h.States != nil {
 		state = h.States.issue()
 	}
-	renderFallbackHTML(w, reason, state, bookmarkletScript)
+	directBase := ""
+	if r != nil {
+		directBase = strings.TrimSpace(r.Header.Get("X-Ds2api-Direct-Base"))
+	}
+	renderFallbackHTML(w, reason, state, bookmarkletScript, directBase)
 }
 
 // proxy forwards a request upstream. If the active outbound egress hits a WAF
@@ -476,7 +480,7 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, target string, i
 		}
 		break
 	}
-	h.renderFallback(w, lastReason)
+	h.renderFallback(w, r, lastReason)
 }
 
 // proxyOnce writes a full upstream response, or returns a non-empty reason when

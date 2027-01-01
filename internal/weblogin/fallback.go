@@ -44,12 +44,14 @@ func containsAny(s string, needles ...string) bool {
 // blocks this host's outbound IP. Users open the official sign-in page in their
 // own browser, then either click the one-click bookmarklet (zero paste) or paste
 // Authorization/Cookie into the auto-import form.
-func renderFallbackHTML(w http.ResponseWriter, reason, state, bookmarkletSrc string) {
+func renderFallbackHTML(w http.ResponseWriter, reason, state, bookmarkletSrc, directBase string) {
 	srcJSON, _ := json.Marshal(bookmarkletSrc)
+	baseJSON, _ := json.Marshal(strings.TrimRight(strings.TrimSpace(directBase), "/"))
 	page := fallbackTemplate
 	page = strings.ReplaceAll(page, "__REASON__", html.EscapeString(reason))
 	page = strings.ReplaceAll(page, "__STATE__", html.EscapeString(state))
 	page = strings.ReplaceAll(page, "__BOOKMARKLET_JSON__", string(srcJSON))
+	page = strings.ReplaceAll(page, "__DIRECT_BASE_JSON__", string(baseJSON))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(page)))
@@ -106,7 +108,10 @@ a{color:#f0b45a}
 (function(){
   var STATE = "__STATE__";
   var SRC = __BOOKMARKLET_JSON__;
-  var endpoint = location.origin + "/login/capture?state=" + encodeURIComponent(STATE);
+  // 宿主 connection 层会 403 一切跨站请求，书签必须直连 ds2api 本机端口（同设备 loopback）
+  var DIRECT = __DIRECT_BASE_JSON__;
+  var base = DIRECT || location.origin;
+  var endpoint = base + "/login/capture?state=" + encodeURIComponent(STATE);
   var code = SRC.replace("__DS2_ENDPOINT__", endpoint);
   var href = "javascript:" + encodeURIComponent(code);
   var bm = document.getElementById("bmLink");

@@ -229,3 +229,20 @@ func TestMultiProxyEnvParsing(t *testing.T) {
 		t.Fatalf("failover did not advance: %+v", e.status())
 	}
 }
+
+func TestFallbackPageUsesInjectedDirectBase(t *testing.T) {
+	h, r := newAutomationHandler(t)
+	wafHeaders := http.Header{"Server": []string{"CW"}}
+	h.Egress = &egress{
+		targets: []*url.URL{nil},
+		clients: []*http.Client{staticClient(http.StatusTooManyRequests, wafHeaders, "Request Blocked")},
+		blocked: make(map[int]time.Time),
+	}
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.Header.Set("X-Ds2api-Direct-Base", "http://127.0.0.1:22218")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"http://127.0.0.1:22218"`) {
+		t.Fatalf("fallback page missing injected direct base: %s", rec.Body.String()[:min(300, rec.Body.Len())])
+	}
+}
