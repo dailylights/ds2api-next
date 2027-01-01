@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, Check, Copy, Pencil, Play, Plus, Trash2, FolderX, Power } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Check, Copy, Globe, Pencil, Play, Plus, Trash2, FolderX, Power } from 'lucide-react'
 import clsx from 'clsx'
 
 export default function AccountsTable({
@@ -21,6 +21,7 @@ export default function AccountsTable({
     resolveAccountIdentifier,
     proxies,
     onTestAll,
+    onShowBrowserLogin,
     onShowAddAccount,
     onEditAccount,
     onTestAccount,
@@ -64,6 +65,13 @@ export default function AccountsTable({
                     >
                         {testingAll ? <span className="animate-spin mr-2">⟳</span> : <Play className="w-3 h-3 mr-2" />}
                         {t('accountManager.testAll')}
+                    </button>
+                    <button
+                        onClick={onShowBrowserLogin}
+                        className="flex items-center gap-2 px-3 py-2 bg-secondary text-secondary-foreground rounded-lg hover:bg-secondary/80 transition-colors font-medium text-sm border border-border"
+                    >
+                        <Globe className="w-4 h-4" />
+                        {t('accountManager.browserLoginShort')}
                     </button>
                     <button
                         onClick={onShowAddAccount}

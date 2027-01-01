@@ -327,6 +327,10 @@ Common fields:
 
 For the full environment variable list, see [docs/DEPLOY.en.md](docs/DEPLOY.en.md). For auth behavior, see [API.en.md](API.en.md#authentication).
 
+## Browser Login (auto-capture, v4.8.0)
+
+Aside from password login, the admin console now offers **Browser Login**: `/login` reverse-proxies the official DeepSeek sign-in page under this service's origin (with `/cd`, `/api/v0`, `/static` prefixed passthrough). Complete the normal sign-in in your browser — including SMS / captcha / WAF checks; your password never passes through this service. An injected helper reads `localStorage` and `document.cookie`, posts to `/login/capture`, and upserts the `token` + `cookies` into the shared account pool automatically. The capture endpoint enforces same-origin checks and optional upstream token verification (`DS2API_LOGIN_VERIFY=false` to disable) and never echoes the raw token.
+
 ## Authentication Modes
 
 For business endpoints (`/v1/*`, `/anthropic/*`, Gemini routes), DS2API supports two modes:

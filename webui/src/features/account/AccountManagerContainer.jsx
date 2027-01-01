@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { useAccountsData } from './useAccountsData'
 import { useAccountActions } from './useAccountActions'
@@ -8,10 +9,14 @@ import AccountsTable from './AccountsTable'
 import AddKeyModal from './AddKeyModal'
 import AddAccountModal from './AddAccountModal'
 import EditAccountModal from './EditAccountModal'
+import BrowserLoginModal from './BrowserLoginModal'
 
 export default function AccountManagerContainer({ config, onRefresh, onMessage, authFetch }) {
     const { t } = useI18n()
     const apiFetch = authFetch || fetch
+    const [showBrowserLogin, setShowBrowserLogin] = useState(false)
+    const openBrowserLogin = () => setShowBrowserLogin(true)
+    const closeBrowserLogin = () => setShowBrowserLogin(false)
 
     const {
         queueStatus,
@@ -79,6 +84,13 @@ export default function AccountManagerContainer({ config, onRefresh, onMessage, 
         resolveAccountIdentifier,
     })
 
+    const handleBrowserCaptured = useCallback((identifier) => {
+        setShowBrowserLogin(false)
+        onMessage('success', t('accountManager.browserLoginCaptured', { identifier: identifier || '' }))
+        fetchAccounts(1)
+        onRefresh?.()
+    }, [fetchAccounts, onMessage, onRefresh, t])
+
     return (
         <div className="space-y-6">
             {Boolean(config?.env_source_present) && (
@@ -136,6 +148,7 @@ export default function AccountManagerContainer({ config, onRefresh, onMessage, 
                 resolveAccountIdentifier={resolveAccountIdentifier}
                 proxies={config?.proxies || []}
                 onTestAll={testAllAccounts}
+                onShowBrowserLogin={openBrowserLogin}
                 onShowAddAccount={openAddAccount}
                 onEditAccount={openEditAccount}
                 onTestAccount={testAccount}
@@ -169,6 +182,14 @@ export default function AccountManagerContainer({ config, onRefresh, onMessage, 
                 loading={loading}
                 onClose={closeAddAccount}
                 onAdd={addAccount}
+                onOpenBrowserLogin={openBrowserLogin}
+            />
+
+            <BrowserLoginModal
+                show={showBrowserLogin}
+                t={t}
+                onClose={closeBrowserLogin}
+                onCaptured={handleBrowserCaptured}
             />
 
             <EditAccountModal

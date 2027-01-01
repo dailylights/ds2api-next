@@ -6,7 +6,7 @@
 
 > [!IMPORTANT]
 > **本项目名为 `ds2api-next`**——[CJackHwang/ds2api](https://github.com/CJackHwang/ds2api) 的续作维护分支（上游已于 2026-05 宣布无限期停更，本分支即后续维护主线）。
-> 相对上游 v4.6.1 的增强：**HIF 风控令牌对齐 + 按账号派生设备指纹**（缓解大面积禁言）、登录禁言早检、账号启用/禁用与健康退避自愈、浏览器 Cookie 支持、滑动窗口限流 + API Key 哈希存储、用量统计、Idempotency-Key 幂等重试、opt-in 上游会话复用、`DS2API_HOST` 绑定。
+> 相对上游 v4.6.1 的增强：**HIF 风控令牌对齐 + 按账号派生设备指纹**（缓解大面积禁言）、登录禁言早检、账号启用/禁用与健康退避自愈、浏览器 Cookie 支持、滑动窗口限流 + API Key 哈希存储、用量统计、Idempotency-Key 幂等重试、opt-in 上游会话复用、`DS2API_HOST` 绑定、**同源网页登录自动抓取 token/cookies（支持短信/图形二次验证）**。
 > 配套 DSH 插件：[dailylights/dsh-ds2api](https://github.com/dailylights/dsh-ds2api)（随 DeepSeek Harness 引擎启动，支持 cordis webServer 反代）。
 > 双渠道同步：GitHub 与 [Gitee](https://gitee.com/dailylights/ds2api-next) 每次提交同步更新。
 
@@ -410,6 +410,21 @@ ds2api:
 
 环境变量完整列表见 [部署指南](docs/DEPLOY.md)，接口鉴权规则见 [API.md](API.md#鉴权规则)。
 
+## 网页登录（自动抓取登录态，v4.8.0）
+
+管理台「账号管理」提供两条添加 DeepSeek 账号的路径：
+
+1. **密码登录（原方式）**：填写 `email` / `mobile` + `password`，由服务端自动完成 PoW 求解、设备指纹与登录；若上游要求短信/图形二次验证或触发 WAF captcha，会登录失败。
+2. **网页登录（推荐，同源代理）**：点击管理台「网页登录」，在同源反代的 `/login` 页面中按 DeepSeek 官方正常流程登录（密码只在你与 DeepSeek 之间传输，不经过本服务；短信、图形验证码、人机验证均由真实浏览器完成）。登录成功后注入的采集脚本会从 `localStorage` 与 `document.cookie` 自动提取 `token` + `cookies` + `deviceId` + 用户标识，经 `POST /login/capture` 校验后写入账号池，无需手工复制任何参数。
+
+实现要点：
+- `/login`、`/cd`（`fe-static.deepseek.com/chat`）、`/api/v0`、`/static` 等同源前缀将 DeepSeek 登录页反代到本机，剥离 CSP / X-Frame-Options，改写 `Set-Cookie` 为当前域可用，`Location` 留在本地域；
+- `/login/capture` 做同源校验、token 合法性校验（默认调用 `/api/v0/users/me`，可用 `DS2API_LOGIN_VERIFY=false` 关闭上游校验），按邮箱/手机号/token 去重更新现有账号并立即 `Pool.Reset()` 生效；响应不回显明文 token；
+- 与密码登录、手工导入共用同一个账号池，捕获的 `cookies` 可一并携带 `cf_clearance` 等 WAF 放行凭证；
+- DSH 插件会把上述同源前缀一并挂到宿主 WebServer，手机端浏览器同样可用。
+
+> 安全提示：捕获到的 `token` 等同于账号登录态，仍请以 `0600` 权限保护 `config.json`；不要将服务直接暴露到公网。
+
 ## 鉴权模式
 
 调用业务接口（`/v1/*`、`/anthropic/*`、Gemini 路由）时支持两种模式：
@@ -524,7 +539,7 @@ npm run build --prefix webui
 本项目采用**双层许可**：
 
 - **上游衍生代码（整体项目）**：[AGPL-3.0](LICENSE)。上游 `CJackHwang/ds2api` 以 AGPL-3.0 发布，依据协议条款，包含上游代码的衍生作品整体须继续以 AGPL-3.0 授权，本项目严格遵守。
-- **原创贡献代码**：`ds2api-next` 中由维护者**从零编写**的新增模块（共 21 个文件，包括 HIF 风控令牌、设备指纹派生、账号池健康退避/配额、Cookie 双凭证、滑动窗口限流、用量统计、幂等重试、会话复用等，均带 `SPDX-License-Identifier: MITNC-1.0` 文件头）采用 [**MITNC-1.0（MIT + NO CLAUDE License）**](LICENSE-MITNC) 授权——在标准 MIT 的基础上**将 Anthropic, PBC 及其关联方（含 Claude、Claude Code、ClaudeBot 等）排除在授权范围之外**，禁止其将相关代码用于模型训练、微调、评估等用途，且该排除条款随衍生作品传导。
+- **原创贡献代码**：`ds2api-next` 中由维护者**从零编写**的新增模块（共 24 个文件，包括 HIF 风控令牌、设备指纹派生、账号池健康退避/配额、Cookie 双凭证、滑动窗口限流、用量统计、幂等重试、会话复用、同源网页登录自动捕获等，均带 `SPDX-License-Identifier: MITNC-1.0` 文件头）采用 [**MITNC-1.0（MIT + NO CLAUDE License）**](LICENSE-MITNC) 授权——在标准 MIT 的基础上**将 Anthropic, PBC 及其关联方（含 Claude、Claude Code、ClaudeBot 等）排除在授权范围之外**，禁止其将相关代码用于模型训练、微调、评估等用途，且该排除条款随衍生作品传导。
 
 > 说明：MITNC-1.0 属于 source-available 许可证（OSI 定义之外）；本仓库在 GitHub 上的自动协议识别仍显示 AGPL-3.0，这是符合事实的——整体项目以 AGPL-3.0 分发。若你只想复用上述原创模块，请遵循对应文件头的 MITNC-1.0 条款。
 

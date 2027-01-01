@@ -193,7 +193,14 @@
         "envModeRiskDesc": "Detected DS2API_CONFIG_JSON. If DS2API_ENV_WRITEBACK is not enabled, Admin UI edits are in-memory only and may be lost after restart.",
         "envModeWritebackPendingTitle": "Env mode + auto-persistence enabled (pending file handoff)",
         "envModeWritebackActiveTitle": "Env mode + auto-persistence active",
-        "envModeWritebackDesc": "The app will auto-create/write the config file and transition to file-backed mode. Current persistence path: {path}"
+        "envModeWritebackDesc": "The app will auto-create/write the config file and transition to file-backed mode. Current persistence path: {path}",
+        "browserLoginShort": "Browser Login",
+        "browserLoginTitle": "Browser Login (Auto Capture)",
+        "browserLoginDesc": "Sign in on the official DeepSeek page as usual; token and cookies are captured into the account pool automatically.",
+        "browserLoginHint": "Your password goes only between you and DeepSeek; SMS/captcha second factors are supported. The dialog closes once captured.",
+        "browserLoginNewWindow": "Open in new window",
+        "browserLoginCaptured": "Captured account from browser login: {identifier}",
+        "password2faHint": "If upstream requires SMS/captcha verification, password login will fail — use Browser Login instead to complete verification and auto-import."
     },
     "proxyManager": {
         "title": "Proxy IPs",

@@ -34,6 +34,7 @@ import (
 	"ds2api/internal/idempotency"
 	"ds2api/internal/ratelimit"
 	"ds2api/internal/stats"
+	"ds2api/internal/weblogin"
 	"ds2api/internal/webui"
 )
 
@@ -133,6 +134,8 @@ func NewApp() (*App, error) {
 	r.Route("/admin", func(ar chi.Router) {
 		admin.RegisterRoutes(ar, adminHandler)
 	})
+	// 同源网页登录通道：/login 反代 DeepSeek 登录页，完成后自动捕获 token/cookies 入池
+	weblogin.RegisterRoutes(r, weblogin.NewHandler(store, pool))
 	webui.RegisterRoutes(r, webuiHandler)
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasPrefix(req.URL.Path, "/admin/") && webuiHandler.HandleAdminFallback(w, req) {

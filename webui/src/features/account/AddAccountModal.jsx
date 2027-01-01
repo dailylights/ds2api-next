@@ -8,6 +8,7 @@ export default function AddAccountModal({
     loading,
     onClose,
     onAdd,
+    onOpenBrowserLogin,
 }) {
     if (!show) {
         return null
@@ -83,6 +84,16 @@ export default function AddAccountModal({
                             onChange={e => setNewAccount({ ...newAccount, cookies: e.target.value })}
                         />
                         <p className="text-xs text-muted-foreground mt-1">{t('accountManager.cookiesHint')}</p>
+                    </div>
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 flex items-start justify-between gap-3">
+                        <span>{t('accountManager.password2faHint')}</span>
+                        <button
+                            type="button"
+                            onClick={() => { onClose?.(); onOpenBrowserLogin?.() }}
+                            className="shrink-0 underline font-medium"
+                        >
+                            {t('accountManager.browserLoginShort')}
+                        </button>
                     </div>
                     <div className="flex justify-end gap-2 pt-2">
                         <button onClick={onClose} className="px-4 py-2 rounded-lg border border-border hover:bg-secondary transition-colors text-sm font-medium">{t('actions.cancel')}</button>
